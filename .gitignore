@@ -9,6 +9,7 @@ dist/
 build/
 coverage/
 *.log
+secrets/
 
 # Runtime collector state and local textfile metrics.
 deploy/target-runtime/data/

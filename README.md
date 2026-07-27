@@ -127,6 +127,24 @@ make chaos KIND=dependency   # checkout looks broken, fraud-scoring is the cause
 
 The fourth is the one to sit with: symptom and cause in different services, which is what nearly every real incident looks like and nearly no tutorial covers.
 
+### Connect your LLM
+
+SREAgent supports any OpenAI-compatible provider with a custom `/v1` base URL
+and bearer API key:
+
+```bash
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=https://your-llm.example.com/v1
+LLM_MODEL=your-tool-capable-model
+LLM_API_KEY=your-key                 # local .env only
+make llm-check
+```
+
+In production, set `LLM_API_KEY_FILE` to a mounted secret instead of putting
+the key in an environment file. The endpoint is normalized to `/v1`, transient
+failures are retried, TLS verification is enabled, and status responses never
+contain any part of the key. See [the LLM guide](docs/LLM.md).
+
 No GPU? `LLM_PROVIDER=ollama LLM_MODEL=qwen2.5:14b` runs the copilot on a laptop.
 
 ---

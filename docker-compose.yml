@@ -104,15 +104,24 @@ services:
   copilot:
     <<: *py
     build: ./services/copilot
-    ports: ["8081:8081"]
+    ports: ["127.0.0.1:8081:8081"]
     volumes: ["./runbooks:/runbooks:ro"]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8081/readyz')"
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   web:
     build: ./web
     environment:
       SREAGENT_API: http://api:8080
     ports: ["3000:3000"]
-    depends_on: [api]
+    depends_on: [api, copilot]
 
   faultbox:
     profiles: ["demo"]
