@@ -36,6 +36,7 @@ services:
         limits:
           cpus: "0.30"
           memory: 192M
+          pids: 128
         reservations:
           memory: 32M
     labels:
@@ -70,6 +71,7 @@ services:
         limits:
           cpus: "1.00"
           memory: 512M
+          pids: 256
         reservations:
           memory: 64M
     labels:
@@ -119,6 +121,7 @@ services:
         limits:
           cpus: "1.00"
           memory: 512M
+          pids: 256
         reservations:
           memory: 128M
     labels:
