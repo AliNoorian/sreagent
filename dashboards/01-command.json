@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 2,
+  "uid": "command",
+  "folder": "command",
+  "title": "Command",
+  "subtitle": "Fleet reliability, budget compliance and delivery health",
+  "audience": "engineering leadership, SRE leads, anyone answering 'how are we doing'",
+  "managedBy": "provisioner",
+  "permissions": [
+    {"builtin_role": "viewer", "action": "read"},
+    {"team": "sre", "action": "write"}
+  ],
+  "timeRange": {"from": "now-30d", "to": "now"},
+  "refresh": "5m",
+  "variables": [
+    {"name": "org", "type": "tenancy", "hidden": true},
+    {"name": "team", "type": "query", "datasource": "control-plane", "query": "teams", "includeAll": true},
+    {"name": "tier", "type": "custom", "options": ["0","1","2","3"], "multi": true, "default": ["0","1"]}
+  ],
+
+  "panels": [
+    {
+      "id": "compliance", "type": "stat", "title": "SLOs meeting objective",
+      "grid": {"x": 0, "y": 0, "w": 3, "h": 2},
+      "targets": [{"ref": "A", "datasource": "prometheus",
+        "expr": "count(slo:budget_remaining > 0 and on(service) service_tier=~\"$tier\") / count(slo:budget_remaining and on(service) service_tier=~\"$tier\")",
+        "instant": true}],
+      "unit": "percentunit",
+      "thresholds": [{"value": 0.9, "level": "warn"}, {"value": 0.8, "level": "critical"}],
+      "description": "The number leadership should actually track. Not uptime — how many committed objectives are being met."
+    },
+    {
+      "id": "budget-burned", "type": "stat", "title": "Budget consumed this period",
+      "grid": {"x": 3, "y": 0, "w": 3, "h": 2},
+      "targets": [{"ref": "A", "datasource": "prometheus",
+        "expr": "1 - avg(slo:budget_remaining{tier=~\"$tier\"})", "instant": true}],
+      "unit": "percentunit"
+    },
+    {
+      "id": "mttr", "type": "stat", "title": "MTTR · rolling 90d",
+      "grid": {"x": 6, "y": 0, "w": 3, "h": 2},
+      "targets": [{"ref": "A", "datasource": "control-plane",
+        "query": "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(epoch FROM mitigated_at - started_at)) FROM incidents WHERE started_at > now() - interval '90 days' AND severity IN ('sev1','sev2')"}],
+      "unit": "seconds",
+      "description": "Median time to mitigate, not to resolve. Mitigation is what customers feel."
+    },
+    {
+      "id": "page-load", "type": "stat", "title": "Pages per on-call week",
+      "grid": {"x": 9, "y": 0, "w": 3, "h": 2},
+      "targets": [{"ref": "A", "datasource": "control-plane", "query": "oncall:pages_per_shift"}],
+      "thresholds": [{"value": 2, "level": "warn"}, {"value": 5, "level": "critical"}],
+      "description": "Above 2 per shift, sustained, means the rotation is being burned down. Treat it as an outage of the team."
+    },
+
+    {
+      "id": "budget-table", "type": "budgetTable", "title": "Error budget by service",
+      "grid": {"x": 0, "y": 2, "w": 7, "h": 6},
+      "targets": [{"ref": "A", "datasource": "prometheus",
+        "expr": "sort(slo:budget_remaining{tier=~\"$tier\"})"}],
+      "options": {
+        "columns": ["service", "slo", "objective", "budget_remaining", "burn_1h", "exhaustion_eta", "owner"],
+        "rowLink": "/watch/${service}",
+        "highlight": "budget_remaining < 0.25"
+      },
+      "description": "Sorted by who is closest to running out. This is the meeting agenda."
+    },
+    {
+      "id": "burn-heatmap", "type": "heatmap", "title": "Burn rate over time · by service",
+      "grid": {"x": 7, "y": 2, "w": 5, "h": 6},
+      "targets": [{"ref": "A", "datasource": "prometheus",
+        "expr": "slo:burn_rate{window=\"1h\",tier=~\"$tier\"}"}],
+      "options": {"colorScale": ["ok", "caution", "critical"], "buckets": "1h"},
+      "description": "Chronic burn shows up here as a warm band. One-off incidents are single dark cells — different problem, different fix."
+    },
+
+    {
+      "id": "dora", "type": "table", "title": "Delivery health",
+      "grid": {"x": 0, "y": 8, "w": 6, "h": 4},
+      "targets": [
+        {"ref": "A", "datasource": "prometheus", "legend": "Deploy frequency",
+         "expr": "sum by (service) (rate(deploy_events_total{tier=~\"$tier\"}[7d]) * 86400)"},
+        {"ref": "B", "datasource": "prometheus", "legend": "Change failure rate",
+         "expr": "sum by (service) (rate(deploy_events_total{outcome=\"rollback\"}[30d])) / sum by (service) (rate(deploy_events_total[30d]))"},
+        {"ref": "C", "datasource": "control-plane", "legend": "Time to restore",
+         "query": "incidents:mttr_by_service"}
+      ],
+      "description": "Deploy frequency next to change failure rate. Either alone is a number teams learn to game."
+    },
+    {
+      "id": "toil", "type": "barchart", "title": "Where on-call time went · 30d",
+      "grid": {"x": 6, "y": 8, "w": 6, "h": 4},
+      "targets": [{"ref": "A", "datasource": "control-plane",
+        "query": "SELECT labels->>'category' AS category, count(*), sum(EXTRACT(epoch FROM resolved_at - started_at)) AS seconds FROM incidents WHERE started_at > now() - interval '30 days' GROUP BY 1 ORDER BY seconds DESC"}],
+      "description": "Categorised from postmortems. If 'known issue, no fix scheduled' is the biggest bar, that is the roadmap conversation."
+    },
+
+    {
+      "id": "coverage", "type": "table", "title": "Instrumentation gaps",
+      "grid": {"x": 0, "y": 12, "w": 12, "h": 3},
+      "targets": [{"ref": "A", "datasource": "control-plane", "query": "catalog:coverage_gaps"}],
+      "options": {"columns": ["service", "tier", "has_slo", "has_runbook", "has_traces", "has_dashboards", "owner"]},
+      "description": "Tier 0 services missing an SLO or a runbook. The list should be empty; it never is, and that is useful to see."
+    }
+  ]
+}

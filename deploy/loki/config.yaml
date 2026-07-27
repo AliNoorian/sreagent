@@ -1,0 +1,30 @@
+auth_enabled: false        # set true and SRAgent sends X-Scope-OrgID per org
+server: {http_listen_port: 3100}
+common:
+  ring: {kvstore: {store: inmemory}}
+  replication_factor: 1
+  path_prefix: /loki
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index: {prefix: index_, period: 24h}
+limits_config:
+  retention_period: 720h
+  max_query_series: 5000
+  # Pattern clustering is what makes the Watch log panel usable during an
+  # incident. Without it you get a firehose.
+  max_query_length: 721h
+  volume_enabled: true
+ruler:
+  # Log-derived SLIs. Loki writes slo:* series into Prometheus so the burn-rate
+  # engine treats a log SLI identically to a metric one.
+  storage: {type: local, local: {directory: /loki/rules}}
+  remote_write:
+    enabled: true
+    client: {url: http://prometheus:9090/api/v1/write}
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true

@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 2,
+  "uid": "alerts",
+  "folder": "alerts",
+  "title": "Alerts",
+  "subtitle": "What is firing, who has it, and whether the noise is getting worse",
+  "audience": "on-call, incident commanders, and whoever owns alert quality",
+  "managedBy": "provisioner",
+  "permissions": [
+    {"builtin_role": "viewer", "action": "read"},
+    {"builtin_role": "editor", "action": "ack"},
+    {"builtin_role": "editor", "action": "silence"},
+    {"team": "sre", "action": "write"}
+  ],
+  "timeRange": {"from": "now-24h", "to": "now"},
+  "refresh": "15s",
+  "variables": [
+    {"name": "org", "type": "tenancy", "hidden": true},
+    {"name": "severity", "type": "custom", "options": ["page", "ticket", "info"], "multi": true, "default": ["page", "ticket"]},
+    {"name": "team", "type": "query", "datasource": "control-plane", "query": "teams", "includeAll": true}
+  ],
+
+  "panels": [
+    {
+      "id": "firing", "type": "alertList", "title": "Firing now",
+      "grid": {"x": 0, "y": 0, "w": 8, "h": 6},
+      "targets": [{"ref": "A", "datasource": "alertmanager",
+        "query": "{severity=~\"$severity\", owner=~\"$team\"}", "state": "active"}],
+      "options": {
+        "groupBy": ["service"],
+        "sort": "severity, started_at",
+        "columns": ["severity", "service", "summary", "duration", "owner", "acked_by"],
+        "rowActions": ["acknowledge", "silence", "declare_incident", "open_runbook", "investigate"],
+        "emptyState": "Nothing is firing. Good time to write a runbook."
+      },
+      "description": "Grouped by service, because five alerts from one service is one problem. Every row carries its runbook link from the catalog."
+    },
+    {
+      "id": "oncall", "type": "onCall", "title": "On call",
+      "grid": {"x": 8, "y": 0, "w": 4, "h": 3},
+      "targets": [{"ref": "A", "datasource": "control-plane", "query": "oncall:current_and_next"}],
+      "options": {
+        "showHandoffIn": true,
+        "columns": ["rotation", "primary", "secondary", "handoff_in"],
+        "actions": ["page_me_instead", "request_cover"]
+      }
+    },
+    {
+      "id": "silences", "type": "silenceList", "title": "Active silences",
+      "grid": {"x": 8, "y": 3, "w": 4, "h": 3},
+      "targets": [{"ref": "A", "datasource": "alertmanager", "query": "silences:active"}],
+      "options": {
+        "columns": ["matcher", "created_by", "expires_in", "comment"],
+        "warnOn": "expires_in > 7d || comment == ''",
+        "requiredPermission": "alerts:*#silence"
+      },
+      "description": "Silences over a week old, or without a reason, are highlighted. A permanent silence is a deleted alert that nobody agreed to delete."
+    },
+
+    {
+      "id": "volume", "type": "timeseries", "title": "Alert volume",
+      "grid": {"x": 0, "y": 6, "w": 6, "h": 4},
+      "targets": [
+        {"ref": "A", "datasource": "prometheus", "legend": "{{severity}}",
+         "expr": "sum by (severity) (increase(alertmanager_notifications_total[1h]))"},
+        {"ref": "B", "datasource": "prometheus", "legend": "Failed deliveries",
+         "expr": "sum(increase(alertmanager_notifications_failed_total[1h]))"}
+      ],
+      "options": {"stacked": true},
+      "description": "Failed deliveries plotted alongside. An alert nobody received is worse than no alert, because everyone assumes it went out."
+    },
+    {
+      "id": "quality", "type": "table", "title": "Alert quality · 30d",
+      "grid": {"x": 6, "y": 6, "w": 6, "h": 4},
+      "targets": [{"ref": "A", "datasource": "control-plane", "query": "alerts:quality_30d"}],
+      "options": {
+        "columns": ["alert", "fired", "acked_median", "led_to_incident", "actionable_rate", "owner"],
+        "sortBy": "actionable_rate",
+        "sortDir": "asc",
+        "highlight": "actionable_rate < 0.3"
+      },
+      "description": "Actionable rate = fraction of firings where a human did something other than acknowledge. Anything under 30% belongs in a deletion review, not on the rotation."
+    },
+
+    {
+      "id": "routes", "type": "routeTree", "title": "Notification routing",
+      "grid": {"x": 0, "y": 10, "w": 6, "h": 4},
+      "targets": [{"ref": "A", "datasource": "alertmanager", "query": "config:route_tree"}],
+      "options": {"testMatcher": true, "showInhibitions": true},
+      "description": "The live Alertmanager tree, generated from service tiers in the catalog. Paste a label set to see exactly where it would land."
+    },
+    {
+      "id": "incidents", "type": "incidentList", "title": "Open incidents",
+      "grid": {"x": 6, "y": 10, "w": 6, "h": 4},
+      "targets": [{"ref": "A", "datasource": "control-plane",
+        "query": "SELECT ref, title, severity, status, commander, started_at FROM incidents WHERE status NOT IN ('closed') ORDER BY severity, started_at"}],
+      "options": {"rowLink": "/incidents/${ref}", "actions": ["join", "take_command", "post_update"]}
+    },
+
+    {
+      "id": "flapping", "type": "table", "title": "Flapping and chronic",
+      "grid": {"x": 0, "y": 14, "w": 12, "h": 3},
+      "targets": [{"ref": "A", "datasource": "control-plane", "query": "alerts:flapping_7d"}],
+      "options": {"columns": ["alert", "service", "transitions_7d", "total_firing_time", "owner"]},
+      "description": "Alerts that resolved and re-fired more than six times this week. Usually a threshold that needs a burn-rate rule, occasionally a genuinely broken service."
+    }
+  ]
+}
