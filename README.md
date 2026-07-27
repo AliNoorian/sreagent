@@ -88,10 +88,32 @@ Already running this stack? Point `.env` at it and delete the bundled containers
 
 ---
 
+## Collect from target runtimes
+
+Install the target bundle on every Linux Docker host you want SRAgent to see:
+
+```bash
+cp deploy/target-runtime/.env.example deploy/target-runtime/.env
+# Set TARGET_ID, environment, site and the three central ingest endpoints.
+make target-up
+```
+
+It runs pinned node_exporter and cAdvisor containers, then uses Grafana Alloy
+to remote-write metrics, ship Docker and systemd journal logs, collect selected
+process metrics, and accept application OTLP on ports 4317/4318. Exporter ports
+stay private inside the host's telemetry network.
+
+Promtail is not included because it reached end of life on March 2, 2026.
+Alloy is its supported successor and covers logs, metrics and OpenTelemetry in
+one target-side pipeline. Full deployment, verification and security guidance:
+[`deploy/target-runtime/README.md`](deploy/target-runtime/README.md).
+
+---
+
 ## Quickstart
 
 ```bash
-git clone https://github.com/<you>/sragent && cd sragent
+git clone https://github.com/AliNoorian/sreagent.git && cd sreagent
 cp .env.example .env
 openssl rand -base64 32   # → SRAGENT_SECRET_KEY
 make demo

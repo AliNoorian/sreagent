@@ -36,7 +36,8 @@ services:
     volumes:
       - ./deploy/prometheus:/etc/prometheus:ro
       - prom-data:/prometheus
-    ports: ["9090:9090"]
+    ports:
+      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:9090:9090"
 
   loki:
     image: grafana/loki:3.2.0
@@ -44,7 +45,8 @@ services:
     volumes:
       - ./deploy/loki/config.yaml:/etc/loki/config.yaml:ro
       - loki-data:/loki
-    ports: ["3100:3100"]
+    ports:
+      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:3100:3100"
 
   tempo:
     image: grafana/tempo:2.6.0
@@ -52,7 +54,8 @@ services:
     volumes:
       - ./deploy/tempo/config.yaml:/etc/tempo/config.yaml:ro
       - tempo-data:/var/tempo
-    ports: ["3200:3200"]
+    ports:
+      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:3200:3200"
 
   alertmanager:
     image: prom/alertmanager:v0.27.0
@@ -78,7 +81,9 @@ services:
     image: otel/opentelemetry-collector-contrib:0.111.0
     command: ["--config=/etc/otel/config.yaml"]
     volumes: ["./deploy/otel/config.yaml:/etc/otel/config.yaml:ro"]
-    ports: ["4317:4317", "4318:4318"]
+    ports:
+      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:4317:4317"
+      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:4318:4318"
     depends_on: [prometheus, loki, tempo]
 
   # === sragent ==============================================================

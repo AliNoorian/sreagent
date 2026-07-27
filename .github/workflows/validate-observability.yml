@@ -1,0 +1,83 @@
+name: Validate observability
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SRAGENT_SECRET_KEY: ci-only-secret-not-for-production
+      TARGET_ID: ci-target
+      TARGET_ENVIRONMENT: test
+      TARGET_SITE: ci
+      SREAGENT_TENANT_ID: main
+      SREAGENT_PROMETHEUS_REMOTE_WRITE_URL: http://prometheus:9090/api/v1/write
+      SREAGENT_LOKI_PUSH_URL: http://loki:3100/loki/api/v1/push
+      SREAGENT_OTLP_HTTP_ENDPOINT: http://otelcol:4318
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate central Compose
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml config --quiet
+
+      - name: Validate target-runtime Compose
+        run: |
+          docker compose \
+            -f deploy/target-runtime/docker-compose.yml \
+            config --quiet
+
+      - name: Validate Prometheus configuration and rules
+        run: |
+          docker run --rm \
+            --entrypoint=/bin/promtool \
+            -v "$PWD/deploy/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v2.55.0 \
+            check config /etc/prometheus/prometheus.yml
+          docker run --rm \
+            --entrypoint=/bin/promtool \
+            -v "$PWD/deploy/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v2.55.0 \
+            check rules /etc/prometheus/rules/target-runtime.yml
+
+      - name: Validate Alloy configuration
+        run: |
+          docker run --rm \
+            -e TARGET_ID \
+            -e TARGET_ENVIRONMENT \
+            -e TARGET_SITE \
+            -e SREAGENT_TENANT_ID \
+            -e SREAGENT_PROMETHEUS_REMOTE_WRITE_URL \
+            -e SREAGENT_LOKI_PUSH_URL \
+            -e SREAGENT_OTLP_HTTP_ENDPOINT \
+            -v "$PWD/deploy/target-runtime/alloy/config.alloy:/etc/alloy/config.alloy:ro" \
+            grafana/alloy:v1.18.0 \
+            validate /etc/alloy/config.alloy
+
+      - name: Validate OpenTelemetry Collector configuration
+        run: |
+          docker run --rm \
+            -v "$PWD/deploy/otel/config.yaml:/etc/otelcol-contrib/config.yaml:ro" \
+            otel/opentelemetry-collector-contrib:0.111.0 \
+            validate --config=/etc/otelcol-contrib/config.yaml
+
+      - name: Validate JSON artifacts
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          files = sorted(Path("dashboards").glob("*.json"))
+          for path in files:
+              json.loads(path.read_text())
+              print(f"valid: {path}")
+          PY

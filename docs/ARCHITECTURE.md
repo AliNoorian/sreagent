@@ -25,6 +25,16 @@ traces, Alertmanager for alert state. SRAgent reads them through one
 ClickHouse sits behind an optional profile for high-cardinality analytics —
 per-customer or per-order breakdowns that a TSDB cannot hold.
 
+**Target runtime collectors.** Linux Docker hosts run node_exporter and
+cAdvisor locally. Grafana Alloy scrapes those exporters, collects selected
+process metrics plus Docker and system journal logs, and provides a local OTLP
+gateway for applications. Metrics remote-write to Prometheus, logs push to
+Loki, and OTLP flows through the central collector to Prometheus, Loki and
+Tempo. The target needs outbound connectivity only; exporter ports remain
+inside its telemetry network. See
+[`deploy/target-runtime/`](../deploy/target-runtime/README.md) and
+[ADR 0004](adr/0004-target-runtime-telemetry.md).
+
 **Control plane (Postgres + pgvector).** Low volume, human-curated, must not be
 lost: orgs, users, teams, permissions, folders, the service catalog, SLO
 definitions, dashboards, incidents, timelines, runbook embeddings, and a full

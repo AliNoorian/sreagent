@@ -1,56 +1,101 @@
-# Ingest is plain OpenTelemetry Collector. SRAgent ships no proprietary agent.
+# Central OTLP gateway. Target-runtime Alloy instances send application
+# telemetry here; this collector fans each signal into SRAgent's real data
+# plane instead of requiring optional ClickHouse.
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  headers_setter:
+    headers:
+      - action: upsert
+        key: X-Scope-OrgID
+        from_context: x-scope-orgid
+        default_value: main
+
 receivers:
   otlp:
     protocols:
-      grpc: {endpoint: 0.0.0.0:4317}
-      http: {endpoint: 0.0.0.0:4318}
-  # Existing Prometheus exporters keep working: point remote_write here.
-  prometheusremotewrite:
-    endpoint: 0.0.0.0:9009
+      grpc:
+        endpoint: 0.0.0.0:4317
+        include_metadata: true
+      http:
+        endpoint: 0.0.0.0:4318
+        include_metadata: true
 
 processors:
-  batch: {timeout: 5s, send_batch_size: 8192}
-  memory_limiter: {check_interval: 2s, limit_percentage: 75, spike_limit_percentage: 20}
-  # Tail sampling keeps every error and slow trace, samples the boring ones.
-  # Cost control belongs in the pipeline, not in a quota you discover later.
+  memory_limiter:
+    check_interval: 2s
+    limit_percentage: 75
+    spike_limit_percentage: 20
+  batch:
+    timeout: 5s
+    send_batch_size: 2048
+    send_batch_max_size: 4096
+    metadata_keys: [x-scope-orgid]
   tail_sampling:
     decision_wait: 10s
     policies:
-      - {name: errors, type: status_code, status_code: {status_codes: [ERROR]}}
-      - {name: slow, type: latency, latency: {threshold_ms: 500}}
-      - {name: baseline, type: probabilistic, probabilistic: {sampling_percentage: 5}}
-  resource:
-    attributes:
-      - {key: deployment.environment, from_attribute: env, action: upsert}
+      - name: errors
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+      - name: slow
+        type: latency
+        latency:
+          threshold_ms: 500
+      - name: baseline
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: 5
 
 exporters:
-  clickhouse:
-    endpoint: tcp://clickhouse:9000?dial_timeout=10s
-    database: sragent
-    username: sragent
-    password: ${env:CLICKHOUSE_PASSWORD}
-    logs_table_name: logs
-    traces_table_name: spans
-    metrics_table_name: metric_samples
-    create_schema: false          # schema is versioned in deploy/clickhouse
-    ttl: 360h
-    timeout: 10s
-    sending_queue: {queue_size: 10000}
-    retry_on_failure: {enabled: true, initial_interval: 5s, max_elapsed_time: 300s}
+  prometheusremotewrite:
+    endpoint: http://prometheus:9090/api/v1/write
+    auth:
+      authenticator: headers_setter
+    tls:
+      insecure: true
+    resource_to_telemetry_conversion:
+      enabled: true
+    retry_on_failure:
+      enabled: true
+    remote_write_queue:
+      enabled: true
+      queue_size: 10000
+
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+    auth:
+      authenticator: headers_setter
+    tls:
+      insecure: true
+    retry_on_failure:
+      enabled: true
+
+  otlp/tempo:
+    endpoint: tempo:4317
+    auth:
+      authenticator: headers_setter
+    tls:
+      insecure: true
+    retry_on_failure:
+      enabled: true
 
 service:
+  extensions: [health_check, headers_setter]
   pipelines:
-    traces:
-      receivers: [otlp]
-      processors: [memory_limiter, tail_sampling, resource, batch]
-      exporters: [clickhouse]
     metrics:
-      receivers: [otlp, prometheusremotewrite]
-      processors: [memory_limiter, resource, batch]
-      exporters: [clickhouse]
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheusremotewrite]
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, resource, batch]
-      exporters: [clickhouse]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/loki]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, tail_sampling, batch]
+      exporters: [otlp/tempo]
   telemetry:
-    metrics: {level: detailed}
+    metrics:
+      level: detailed
+      address: 0.0.0.0:8888

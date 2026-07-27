@@ -47,4 +47,31 @@ rules: ## Regenerate Prometheus SLO rules from the catalog and hot-reload
 users: ## Print the bootstrap admin credentials
 	docker compose logs api | grep -m1 "bootstrap admin"
 
-.PHONY: rules users
+target-env: ## Create the per-host target-runtime environment file
+	@test -f deploy/target-runtime/.env || \
+		cp deploy/target-runtime/.env.example deploy/target-runtime/.env
+	@echo "Review deploy/target-runtime/.env and set this host's stable TARGET_ID."
+
+target-config: deploy/target-runtime/.env ## Validate the target-runtime Compose model
+	docker compose --env-file deploy/target-runtime/.env \
+		-f deploy/target-runtime/docker-compose.yml config --quiet
+
+target-up: deploy/target-runtime/.env ## Start host, container, log and OTLP collectors
+	@$(MAKE) --no-print-directory target-config
+	docker compose --env-file deploy/target-runtime/.env \
+		-f deploy/target-runtime/docker-compose.yml up -d
+
+target-logs: ## Follow target-runtime collector logs
+	docker compose --env-file deploy/target-runtime/.env \
+		-f deploy/target-runtime/docker-compose.yml logs -f --tail=100
+
+target-down: ## Stop target-runtime collectors and retain their state
+	docker compose --env-file deploy/target-runtime/.env \
+		-f deploy/target-runtime/docker-compose.yml down
+
+deploy/target-runtime/.env:
+	cp deploy/target-runtime/.env.example $@
+	@echo "Created $@; set TARGET_ID and central endpoints, then rerun the command."
+	@false
+
+.PHONY: rules users target-env target-config target-up target-logs target-down
