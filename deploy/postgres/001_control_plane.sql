@@ -1,4 +1,4 @@
--- SRAgent control plane. Small, transactional, boring on purpose.
+-- SREAgent control plane. Small, transactional, boring on purpose.
 -- Telemetry lives in ClickHouse; everything a human curates lives here.
 
 CREATE EXTENSION IF NOT EXISTS vector;

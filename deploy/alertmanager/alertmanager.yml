@@ -1,4 +1,4 @@
-# Generated section below is reconciled by the SRAgent ruler from service
+# Generated section below is reconciled by the SREAgent ruler from service
 # tiers in the catalog. Edit receivers here; do not edit routes.
 global:
   resolve_timeout: 5m
@@ -37,12 +37,12 @@ receivers:
         # the incident window, plus the runbook. Nobody should have to search.
         text: |
           {{ .CommonAnnotations.description }}
-          <{{ .CommonAnnotations.sragent_url }}|Open in SRAgent> · <{{ .CommonAnnotations.runbook_url }}|Runbook>
+          <{{ .CommonAnnotations.sreagent_url }}|Open in SREAgent> · <{{ .CommonAnnotations.runbook_url }}|Runbook>
   - name: pagerduty-critical
     pagerduty_configs:
       - routing_key: ${PAGERDUTY_ROUTING_KEY}
         severity: critical
-        links: [{href: '{{ .CommonAnnotations.sragent_url }}', text: SRAgent}]
+        links: [{href: '{{ .CommonAnnotations.sreagent_url }}', text: SREAgent}]
   - name: pagerduty-standard
     pagerduty_configs: [{routing_key: ${PAGERDUTY_ROUTING_KEY}, severity: warning}]
   - name: tickets

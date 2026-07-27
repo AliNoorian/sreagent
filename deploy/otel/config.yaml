@@ -1,5 +1,5 @@
 # Central OTLP gateway. Target-runtime Alloy instances send application
-# telemetry here; this collector fans each signal into SRAgent's real data
+# telemetry here; this collector fans each signal into SREAgent's real data
 # plane instead of requiring optional ClickHouse.
 extensions:
   health_check:

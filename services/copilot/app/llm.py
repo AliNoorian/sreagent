@@ -1,6 +1,6 @@
 """Model plane.
 
-SRAgent does not have an opinion about which model you run. It has an opinion
+SREAgent does not have an opinion about which model you run. It has an opinion
 about the *contract*: chat with tool-calling, a token budget, a hard timeout,
 and a transcript you can audit afterwards.
 

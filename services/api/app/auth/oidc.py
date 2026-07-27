@@ -149,7 +149,7 @@ async def upsert_identity(provider: dict, claims: dict,
             user_id, provider["id"], subject, claims,
         )
     else:
-        raise HTTPException(403, "No SRAgent account is linked to this identity, "
+        raise HTTPException(403, "No SREAgent account is linked to this identity, "
                                  "and this provider does not create accounts automatically.")
 
     org_id, role = await sync_groups(user_id, provider, groups)
@@ -182,7 +182,7 @@ async def sync_groups(user_id, provider: dict, groups: list[str]) -> tuple[str, 
 
     if role is None:
         raise HTTPException(403, "Your identity provider groups do not grant access to any "
-                                 "SRAgent organisation. Ask your admin about group mappings.")
+                                 "SREAgent organisation. Ask your admin about group mappings.")
 
     org_id = await postgres.fetchval("SELECT id FROM orgs WHERE slug = $1", org_slug)
     await postgres.execute(
@@ -227,6 +227,6 @@ async def _provider(provider_id: str) -> dict:
 
 async def _decrypt_secret(provider_id: str) -> str:
     return await postgres.fetchval(
-        "SELECT pgp_sym_decrypt(client_secret, current_setting('sragent.secret_key')) "
+        "SELECT pgp_sym_decrypt(client_secret, current_setting('sreagent.secret_key')) "
         "FROM auth_providers WHERE id = $1", provider_id,
     )

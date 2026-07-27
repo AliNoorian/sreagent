@@ -12,15 +12,15 @@ These came first; everything below follows from them.
 3. **No custom agent to roll out.** Ingest is OTLP. If you can't get the data in
    without a platform migration, nobody will adopt this.
 4. **Adoptable on day one.** If getting value requires replatforming your
-   telemetry first, nobody gets value. Point SRAgent at the Prometheus and
+   telemetry first, nobody gets value. Point SREAgent at the Prometheus and
    Loki you already run.
-5. **Alerting must outlive us.** Rules that evaluate inside SRAgent stop when
-   SRAgent restarts. Rules compiled into Prometheus do not.
+5. **Alerting must outlive us.** Rules that evaluate inside SREAgent stop when
+   SREAgent restarts. Rules compiled into Prometheus do not.
 
 ## The two planes
 
 **Telemetry plane (yours).** Prometheus for metrics, Loki for logs, Tempo for
-traces, Alertmanager for alert state. SRAgent reads them through one
+traces, Alertmanager for alert state. SREAgent reads them through one
 `Datasource` interface and writes nothing to them except generated rule files.
 ClickHouse sits behind an optional profile for high-cardinality analytics —
 per-customer or per-order breakdowns that a TSDB cannot hold.
@@ -127,9 +127,9 @@ is where most of the quality lives; the model is the smaller variable.
 
 - **Prometheus down** → dashboards and copilot lose metrics, but alerting was
   already living there, so the blast radius is the same one you had before.
-  SRAgent emits a dead-man's-switch so external monitoring notices.
-  SRAgent monitoring SRAgent is not sufficient and we don't pretend otherwise.
-- **SRAgent down** → alerting continues. Prometheus holds the rules,
+  SREAgent emits a dead-man's-switch so external monitoring notices.
+  SREAgent monitoring SREAgent is not sufficient and we don't pretend otherwise.
+- **SREAgent down** → alerting continues. Prometheus holds the rules,
   Alertmanager holds the routes. You lose the console, the copilot and the
   incident timeline, not the pages. This is the whole reason rules are
   compiled down rather than evaluated in-app.

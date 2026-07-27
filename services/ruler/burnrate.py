@@ -103,7 +103,7 @@ def build_sql(indicator: dict, service: str, env: str, window: timedelta) -> str
         SELECT
             countIf({good})  AS good,
             countIf({total}) AS total
-        FROM sragent.{source}
+        FROM sreagent.{source}
         WHERE service = '{service}'
           AND env = '{env}'
           AND ts >= now() - INTERVAL {seconds} SECOND

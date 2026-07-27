@@ -152,7 +152,7 @@ class PrometheusDatasource(Datasource):
             raise DatasourceError(f"Prometheus rejected this query: {detail}",
                                   datasource=self.name, retryable=False)
         if response.status_code == 429:
-            raise DatasourceError(f"{self.name} is rate limiting SRAgent. Retrying shortly.",
+            raise DatasourceError(f"{self.name} is rate limiting SREAgent. Retrying shortly.",
                                   datasource=self.name)
         response.raise_for_status()
         return response.json()

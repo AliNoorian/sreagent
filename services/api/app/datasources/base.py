@@ -1,6 +1,6 @@
 """Datasource layer.
 
-SRAgent reads from Prometheus, Loki, ClickHouse and Tempo through one
+SREAgent reads from Prometheus, Loki, ClickHouse and Tempo through one
 interface, so a panel, an SLO and a copilot tool all express "give me this
 signal over this range" the same way and the storage choice stays a
 deployment detail.

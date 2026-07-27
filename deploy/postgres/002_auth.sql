@@ -1,4 +1,4 @@
--- SRAgent identity and access control.
+-- SREAgent identity and access control.
 --
 -- Modelled closely on Grafana's org/team/role structure, because SREs already
 -- know it and because it turns out to be the right shape: an org is a hard
@@ -151,7 +151,7 @@ CREATE TABLE auth_providers (
     enabled       boolean NOT NULL DEFAULT true,
     config        jsonb NOT NULL,            -- issuer, client_id, scopes, attribute map
     client_secret bytea,                     -- pgcrypto-encrypted at rest
-    -- Group claims from the IdP map to SRAgent teams and roles. Sync on every
+    -- Group claims from the IdP map to SREAgent teams and roles. Sync on every
     -- login so an offboarding in the IdP takes effect on next sign-in, and
     -- revoke_sessions_on_sync makes it immediate.
     group_mappings jsonb NOT NULL DEFAULT '[]',

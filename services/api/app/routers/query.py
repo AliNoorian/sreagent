@@ -92,7 +92,7 @@ def guard(sql: str) -> None:
         raise HTTPException(400, "Only SELECT and WITH statements are allowed here.")
     if _FORBIDDEN.search(sql):
         raise HTTPException(400, "Write and DDL statements are rejected by the query gateway.")
-    referenced = set(re.findall(r"sragent\.(\w+)", sql))
+    referenced = set(re.findall(r"sreagent\.(\w+)", sql))
     unknown = referenced - _TABLES
     if unknown:
         raise HTTPException(400, f"Unknown table(s): {', '.join(sorted(unknown))}")
@@ -133,7 +133,7 @@ async def labels(kind: str, env: str = "prod", hours: int = 24) -> dict:
         raise HTTPException(404, "kind must be one of: service, metric")
     column = "service" if kind == "service" else "name"
     result = await clickhouse.query(
-        f"SELECT DISTINCT {column} FROM sragent.{table} "
+        f"SELECT DISTINCT {column} FROM sreagent.{table} "
         f"WHERE env = %(env)s AND ts > now() - INTERVAL %(hours)s HOUR "
         f"ORDER BY {column} LIMIT 1000",
         params={"env": env, "hours": hours},

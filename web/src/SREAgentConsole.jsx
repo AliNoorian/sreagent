@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 
 /* ===========================================================================
-   SRAgent console
+   SREAgent console
    Sign in (try any password, or use SSO), then switch between the three
    dashboards. The role picker in the user menu really does gate the UI —
    drop to Viewer and the silence, acknowledge and admin controls go away.
@@ -15,6 +15,9 @@ const C = {
   text: "#E8EDF5", muted: "#8397AE", dim: "#566A82",
   ice: "#62B6FF", mint: "#4ED4A9", gold: "#F0B34A", rose: "#FF6183", violet: "#9B8CF0",
 };
+
+const PRODUCT_NAME = "SREAgent";
+const PRODUCT_WORDMARK = "SREAGENT";
 
 const DS = {
   prom: { label: "PROM", color: C.gold },
@@ -200,14 +203,14 @@ function Login({ onIn }) {
             `radial-gradient(50% 40% at 20% 30%, ${C.violet}55, transparent 70%),` +
             `radial-gradient(45% 35% at 70% 20%, ${C.ice}4D, transparent 70%),` +
             `radial-gradient(55% 45% at 55% 75%, ${C.mint}33, transparent 70%)`,
-          filter: "blur(30px)", animation: "sraDrift 22s ease-in-out infinite alternate" }} />
+          filter: "blur(30px)", animation: "sreDrift 22s ease-in-out infinite alternate" }} />
         <div style={{ position: "absolute", inset: 0,
           background: `linear-gradient(180deg, transparent, ${C.bg} 88%)` }} />
         <div style={{ position: "relative", padding: "44px 40px", height: "100%",
           display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
           <div>
             <div style={{ font: `500 15px ${MONO}`, letterSpacing: "0.34em", color: C.text }}>
-              SRAGENT
+              {PRODUCT_WORDMARK}
             </div>
             <div style={{ font: `400 11px ${MONO}`, color: C.muted, marginTop: 8, letterSpacing: "0.04em" }}>
               open reliability platform
@@ -243,7 +246,7 @@ function Login({ onIn }) {
 
           {mode === "sso" ? (
             <div style={{ font: `400 12px ${MONO}`, color: C.muted, padding: "40px 0" }}>
-              <span style={{ animation: "sraPulse 1.1s ease-in-out infinite" }}>
+              <span style={{ animation: "srePulse 1.1s ease-in-out infinite" }}>
                 Redirecting to Okta…
               </span>
             </div>
@@ -597,7 +600,7 @@ function Watch({ svcName, setSvc, can }) {
         </Panel>
       </div>
 
-      <Panel title="Ask SRAgent" right={<DsBadge ds="prom" />}>
+      <Panel title={`Ask ${PRODUCT_NAME}`} right={<DsBadge ds="prom" />}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <input placeholder="What changed in the last hour?" style={{ ...inputStyle, flex: 1, minWidth: 200 }} />
           <Btn kind="primary" disabled={!can("Editor")}
@@ -754,7 +757,7 @@ function Admin() {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, alignItems: "start" }}>
       <Panel title="Datasources" ds="pg"
-        note="Credentials are encrypted with SRAGENT_SECRET_KEY and never sent to the browser.">
+        note="Credentials are encrypted with SREAGENT_SECRET_KEY and never sent to the browser.">
         {[["prometheus", "http://prometheus:9090", "healthy", C.mint],
           ["loki", "http://loki:3100", "healthy", C.mint],
           ["tempo", "http://tempo:3200", "healthy", C.mint],
@@ -835,7 +838,7 @@ eng-*   → main / editor
 }
 
 /* --- shell ---------------------------------------------------------------- */
-export default function SRAgentConsole() {
+export default function SREAgentConsole() {
   const [user, setUser] = useState(null);
   const [role, setRole] = useState("Admin");
   const [view, setView] = useState("command");
@@ -848,10 +851,10 @@ export default function SRAgentConsole() {
 
   const css = (
     <style>{`
-      @keyframes sraDrift { 0% { transform: translate3d(0,0,0) scale(1) }
+      @keyframes sreDrift { 0% { transform: translate3d(0,0,0) scale(1) }
         100% { transform: translate3d(4%, -3%, 0) scale(1.12) } }
-      @keyframes sraPulse { 0%,100% { opacity:.35 } 50% { opacity:1 } }
-      @keyframes sraIn { from { opacity:0; transform: translateY(4px) } to { opacity:1; transform:none } }
+      @keyframes srePulse { 0%,100% { opacity:.35 } 50% { opacity:1 } }
+      @keyframes sreIn { from { opacity:0; transform: translateY(4px) } to { opacity:1; transform:none } }
       @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
       ::-webkit-scrollbar { width: 9px; height: 9px }
       ::-webkit-scrollbar-thumb { background: #24344B; border-radius: 5px }
@@ -880,7 +883,9 @@ export default function SRAgentConsole() {
       {/* top bar */}
       <div style={{ display: "flex", alignItems: "center", gap: 16, padding: "0 15px", height: 48,
         borderBottom: `1px solid ${C.line}`, background: C.panelHi, flexShrink: 0 }}>
-        <span style={{ font: `500 12px ${MONO}`, letterSpacing: "0.26em", color: C.ice }}>SRAGENT</span>
+        <span style={{ font: `500 12px ${MONO}`, letterSpacing: "0.26em", color: C.ice }}>
+          {PRODUCT_WORDMARK}
+        </span>
         <span style={{ font: `400 10.5px ${MONO}`, color: C.dim,
           border: `1px solid ${C.line}`, padding: "3px 8px", borderRadius: 2 }}>
           acme · main
@@ -904,7 +909,7 @@ export default function SRAgentConsole() {
             border: `1px solid ${C.rose}44`, background: `${C.rose}12`,
             padding: "4px 9px", borderRadius: 2 }}>
             <span style={{ width: 5, height: 5, borderRadius: "50%", background: C.rose,
-              animation: "sraPulse 1.4s ease-in-out infinite" }} />
+              animation: "srePulse 1.4s ease-in-out infinite" }} />
             2 pages
           </span>
         )}
@@ -923,7 +928,7 @@ export default function SRAgentConsole() {
           {menu && (
             <div style={{ position: "absolute", right: 0, top: 38, width: 232, background: C.panel,
               border: `1px solid ${C.line}`, borderRadius: 4, padding: 12, zIndex: 20,
-              boxShadow: "0 12px 32px rgba(0,0,0,.5)", animation: "sraIn .15s ease both" }}>
+              boxShadow: "0 12px 32px rgba(0,0,0,.5)", animation: "sreIn .15s ease both" }}>
               <div style={{ font: `400 11px ${MONO}`, color: C.text }}>{user.login}</div>
               <div style={{ font: `400 10px ${MONO}`, color: C.dim, marginTop: 4 }}>
                 signed in via {user.via} · teams: sre, payments
@@ -962,7 +967,7 @@ export default function SRAgentConsole() {
       </div>
 
       <div style={{ flex: 1, overflowY: "auto", padding: 16, minHeight: 0 }}>
-        <div key={view} style={{ animation: "sraIn .22s ease both" }}>
+        <div key={view} style={{ animation: "sreIn .22s ease both" }}>
           {view === "command" && <Command />}
           {view === "watch" && <Watch svcName={svc} setSvc={setSvc} can={can} />}
           {view === "alerts" && <Alerts can={can} />}

@@ -1,4 +1,4 @@
-name: sragent
+name: sreagent
 
 x-py: &py
   restart: unless-stopped
@@ -11,19 +11,19 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     environment:
-      POSTGRES_DB: sragent
-      POSTGRES_USER: sragent
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sragent}
+      POSTGRES_DB: sreagent
+      POSTGRES_USER: sreagent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sreagent}
     volumes:
       - pg-data:/var/lib/postgresql/data
       - ./deploy/postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sragent"]
+      test: ["CMD-SHELL", "pg_isready -U sreagent"]
       interval: 5s
       retries: 20
 
   # === datasources ===========================================================
-  # SRAgent reads these; it does not replace them. Point at your existing
+  # SREAgent reads these; it does not replace them. Point at your existing
   # Prometheus and Loki instead and delete these three services.
   prometheus:
     image: prom/prometheus:v2.55.0
@@ -69,9 +69,9 @@ services:
     profiles: ["analytics"]
     image: clickhouse/clickhouse-server:24.8-alpine
     environment:
-      CLICKHOUSE_DB: sragent
-      CLICKHOUSE_USER: sragent
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-sragent}
+      CLICKHOUSE_DB: sreagent
+      CLICKHOUSE_USER: sreagent
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-sreagent}
     volumes:
       - ch-data:/var/lib/clickhouse
       - ./deploy/clickhouse:/docker-entrypoint-initdb.d:ro
@@ -86,13 +86,13 @@ services:
       - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:4318:4318"
     depends_on: [prometheus, loki, tempo]
 
-  # === sragent ==============================================================
+  # === sreagent ==============================================================
   api:
     <<: *py
     build: ./services/api
     ports: ["8080:8080"]
     environment:
-      SRAGENT_SECRET_KEY: ${SRAGENT_SECRET_KEY:?set a 32-byte secret in .env}
+      SREAGENT_SECRET_KEY: ${SREAGENT_SECRET_KEY:?set a 32-byte secret in .env}
     volumes: ["./catalog:/catalog:ro", "./dashboards:/dashboards:ro"]
 
   ruler:
@@ -110,7 +110,7 @@ services:
   web:
     build: ./web
     environment:
-      SRAGENT_API: http://api:8080
+      SREAGENT_API: http://api:8080
     ports: ["3000:3000"]
     depends_on: [api]
 

@@ -132,7 +132,7 @@
     },
 
     {
-      "id": "copilot", "type": "copilotPanel", "title": "Ask SRAgent",
+      "id": "copilot", "type": "copilotPanel", "title": "Ask SREAgent",
       "grid": {"x": 0, "y": 18, "w": 12, "h": 3},
       "options": {
         "scope": "$service", "readOnly": true,

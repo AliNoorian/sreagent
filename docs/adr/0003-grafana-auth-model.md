@@ -4,7 +4,7 @@
 
 ## Context
 
-SRAgent needs multi-tenant access control. The obvious alternatives were a
+SREAgent needs multi-tenant access control. The obvious alternatives were a
 flat role enum, full ABAC with a policy engine, or copying a model SREs already
 have in their heads.
 
@@ -18,7 +18,7 @@ expanded at grant time.
 ## Consequences
 
 **Good.** Zero training cost — anyone who has administered Grafana can
-administer SRAgent on day one. Migration from Grafana is close to mechanical.
+administer SREAgent on day one. Migration from Grafana is close to mechanical.
 Permission resolution is one indexed query, which matters because it runs on
 every request. Explicit grant rows mean a denial can name exactly what was
 missing instead of saying "forbidden".

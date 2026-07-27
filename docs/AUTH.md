@@ -36,7 +36,7 @@ one line instead of a support thread.
 ## Group mapping is the part that matters
 
 Getting SSO login right is easy. Getting *offboarding* right is what counts.
-SRAgent re-applies group mappings on **every** sign-in:
+SREAgent re-applies group mappings on **every** sign-in:
 
 ```json
 [{"group": "sre-*",  "org": "main", "role": "admin",  "team": "sre"},

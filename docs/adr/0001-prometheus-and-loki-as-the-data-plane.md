@@ -14,15 +14,15 @@ they get any value means they never get any value. A reliability tool whose
 adoption path starts with "first, replatform your observability stack" is a
 tool nobody adopts.
 
-There is also a harder constraint. Rules that live in SRAgent stop evaluating
-when SRAgent restarts. Rules that live in Prometheus do not. For the alerting
+There is also a harder constraint. Rules that live in SREAgent stop evaluating
+when SREAgent restarts. Rules that live in Prometheus do not. For the alerting
 path specifically, being a layer on top of a system that is already
 battle-tested at 3am beats owning it.
 
 ## Decision
 
 Prometheus, Loki, Tempo and Alertmanager are first-class datasources read
-through a common interface. SRAgent owns the *definitions* — the service
+through a common interface. SREAgent owns the *definitions* — the service
 catalog, SLOs, dashboards, permissions — and compiles them down into
 Prometheus recording and alerting rules plus an Alertmanager route tree.
 ClickHouse stays available behind an optional profile for the high-cardinality
@@ -31,7 +31,7 @@ analytics Prometheus genuinely cannot hold.
 ## Consequences
 
 **Good.** Day-one adoption: point at an existing stack and the three
-dashboards work. Alerting survives SRAgent being down. Alertmanager's
+dashboards work. Alerting survives SREAgent being down. Alertmanager's
 grouping, inhibition and silencing come for free and are better than what we
 would have written. PromQL and LogQL are skills teams already have.
 

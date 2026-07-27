@@ -103,7 +103,7 @@ async def compare_window(ctx, service: str, signal: str, group_by: str = "name",
                {expr}                                            AS now,
                {expr} FILTER (WHERE ts < now() - INTERVAL 1 DAY)  AS day_ago,
                {expr} FILTER (WHERE ts < now() - INTERVAL 7 DAY)  AS week_ago
-        FROM sragent.spans
+        FROM sreagent.spans
         WHERE service = '{service}'
           AND (ts > now() - INTERVAL {minutes} MINUTE
                OR ts BETWEEN now() - INTERVAL 1 DAY - INTERVAL {minutes} MINUTE AND now() - INTERVAL 1 DAY
@@ -129,7 +129,7 @@ async def list_changes(ctx, service: str, include_dependencies: bool = True, hou
     services = ", ".join(f"'{s}'" for s in scope)
     sql = f"""
         SELECT ts, service, kind, version, actor, summary, url
-        FROM sragent.changes
+        FROM sreagent.changes
         WHERE service IN ({services}) AND ts > now() - INTERVAL {hours} HOUR
         ORDER BY ts DESC LIMIT {MAX_ROWS}
     """
@@ -153,7 +153,7 @@ async def search_logs(ctx, service: str, contains: str = "", severity: str = "er
                min(ts) AS first_seen,
                max(ts) AS last_seen,
                groupArraySample(3)(trace_id) AS example_traces
-        FROM sragent.logs
+        FROM sreagent.logs
         WHERE service = '{service}' AND severity >= '{severity}'
           AND ts > now() - INTERVAL {minutes} MINUTE {match}
         GROUP BY normalizeQuery(body)
@@ -171,7 +171,7 @@ async def search_logs(ctx, service: str, contains: str = "", severity: str = "er
 async def get_trace(ctx, trace_id: str) -> dict:
     sql = f"""
         SELECT ts, service, name, span_id, parent_span_id, duration_ms, status, http_status, attrs
-        FROM sragent.spans WHERE trace_id = '{trace_id}' ORDER BY ts LIMIT 500
+        FROM sreagent.spans WHERE trace_id = '{trace_id}' ORDER BY ts LIMIT 500
     """
     return await ctx.query(sql, note=f"span tree for {trace_id}")
 
@@ -188,7 +188,7 @@ async def get_dependency_health(ctx, service: str, minutes: int = 30) -> dict:
                countMerge(calls) AS calls,
                sumMerge(errors) / countMerge(calls) AS error_rate,
                quantilesMerge(0.5, 0.99)(latency) AS latency_p50_p99
-        FROM sragent.service_edges
+        FROM sreagent.service_edges
         WHERE client = '{service}' AND ts > now() - INTERVAL {minutes} MINUTE
         GROUP BY server ORDER BY error_rate DESC LIMIT {MAX_ROWS}
     """

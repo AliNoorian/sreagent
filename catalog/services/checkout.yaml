@@ -1,6 +1,6 @@
 # One file per service. This is the only thing a team has to write.
 # `make apply` turns it into dashboards, SLOs, alert routes and a runbook stub.
-apiVersion: sragent/v1
+apiVersion: sreagent/v1
 kind: Service
 metadata:
   name: checkout

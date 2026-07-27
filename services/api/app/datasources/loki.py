@@ -1,6 +1,6 @@
 """Loki.
 
-Three things SRAgent asks of Loki that a plain log viewer does not:
+Three things SREAgent asks of Loki that a plain log viewer does not:
 
 1. **Pattern clustering.** During an incident nobody reads 40,000 lines. Loki's
    `pattern` parser collapses them into the dozen distinct shapes actually

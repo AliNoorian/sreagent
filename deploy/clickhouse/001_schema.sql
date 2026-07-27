@@ -1,13 +1,13 @@
--- SRAgent telemetry plane.
+-- SREAgent telemetry plane.
 -- One database for metrics, logs, traces and change events so that correlation
 -- is a JOIN instead of a cross-vendor integration project.
 
-CREATE DATABASE IF NOT EXISTS sragent;
+CREATE DATABASE IF NOT EXISTS sreagent;
 
 -- ---------------------------------------------------------------------------
 -- Metrics: raw samples + a 1-minute rollup used by every dashboard panel.
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS sragent.metric_samples
+CREATE TABLE IF NOT EXISTS sreagent.metric_samples
 (
     ts        DateTime64(3, 'UTC') CODEC(DoubleDelta, ZSTD(1)),
     service   LowCardinality(String),
@@ -22,7 +22,7 @@ ORDER BY (env, service, name, ts)
 TTL toDateTime(ts) + INTERVAL 15 DAY
 SETTINGS index_granularity = 8192;
 
-CREATE TABLE IF NOT EXISTS sragent.metric_1m
+CREATE TABLE IF NOT EXISTS sreagent.metric_1m
 (
     ts        DateTime CODEC(DoubleDelta, ZSTD(1)),
     service   LowCardinality(String),
@@ -40,7 +40,7 @@ PARTITION BY toYYYYMM(ts)
 ORDER BY (env, service, name, attrs, ts)
 TTL ts + INTERVAL 400 DAY;
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS sragent.metric_1m_mv TO sragent.metric_1m AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS sreagent.metric_1m_mv TO sreagent.metric_1m AS
 SELECT
     toStartOfMinute(ts)          AS ts,
     service, env, name, attrs,
@@ -49,13 +49,13 @@ SELECT
     minState(value)              AS min,
     maxState(value)              AS max,
     quantilesState(0.5, 0.9, 0.95, 0.99)(value) AS quantiles
-FROM sragent.metric_samples
+FROM sreagent.metric_samples
 GROUP BY ts, service, env, name, attrs;
 
 -- ---------------------------------------------------------------------------
 -- Logs. trace_id is first-class so "show me the logs for this span" is cheap.
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS sragent.logs
+CREATE TABLE IF NOT EXISTS sreagent.logs
 (
     ts        DateTime64(3, 'UTC') CODEC(DoubleDelta, ZSTD(1)),
     service   LowCardinality(String),
@@ -77,7 +77,7 @@ TTL toDateTime(ts) + INTERVAL 15 DAY;
 -- ---------------------------------------------------------------------------
 -- Traces. Kept flat; the service graph is derived, not stored twice.
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS sragent.spans
+CREATE TABLE IF NOT EXISTS sreagent.spans
 (
     ts             DateTime64(3, 'UTC') CODEC(DoubleDelta, ZSTD(1)),
     trace_id       String CODEC(ZSTD(1)),
@@ -102,7 +102,7 @@ TTL toDateTime(ts) + INTERVAL 15 DAY;
 
 -- Service dependency edges, refreshed from spans. The copilot uses this to
 -- walk from a symptom to plausible upstreams instead of guessing.
-CREATE TABLE IF NOT EXISTS sragent.service_edges
+CREATE TABLE IF NOT EXISTS sreagent.service_edges
 (
     ts       DateTime,
     env      LowCardinality(String),
@@ -116,7 +116,7 @@ ENGINE = AggregatingMergeTree
 ORDER BY (env, client, server, ts)
 TTL ts + INTERVAL 90 DAY;
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS sragent.service_edges_mv TO sragent.service_edges AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS sreagent.service_edges_mv TO sreagent.service_edges AS
 SELECT
     toStartOfMinute(ts) AS ts,
     env,
@@ -125,7 +125,7 @@ SELECT
     countState()        AS calls,
     sumState(toUInt64(status = 'error')) AS errors,
     quantilesState(0.5, 0.99)(duration_ms) AS latency
-FROM sragent.spans
+FROM sreagent.spans
 WHERE peer_service != ''
 GROUP BY ts, env, client, server;
 
@@ -133,7 +133,7 @@ GROUP BY ts, env, client, server;
 -- Change events. ~70% of incidents start with a change; treating deploys,
 -- flag flips and config pushes as telemetry is the cheapest RCA win there is.
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS sragent.changes
+CREATE TABLE IF NOT EXISTS sreagent.changes
 (
     ts        DateTime64(3, 'UTC'),
     service   LowCardinality(String),

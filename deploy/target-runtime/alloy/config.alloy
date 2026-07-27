@@ -7,7 +7,7 @@ logging {
 // Metrics: node_exporter, cAdvisor, selected host processes, and Alloy itself.
 // ---------------------------------------------------------------------------
 
-prometheus.remote_write "sragent" {
+prometheus.remote_write "sreagent" {
   endpoint {
     url = sys.env("SREAGENT_PROMETHEUS_REMOTE_WRITE_URL")
     headers = {
@@ -17,7 +17,7 @@ prometheus.remote_write "sragent" {
 }
 
 prometheus.relabel "target_identity" {
-  forward_to = [prometheus.remote_write.sragent.receiver]
+  forward_to = [prometheus.remote_write.sreagent.receiver]
 
   rule {
     target_label = "org"
@@ -186,7 +186,7 @@ loki.process "docker" {
     }
   }
 
-  forward_to = [loki.write.sragent.receiver]
+  forward_to = [loki.write.sreagent.receiver]
 }
 
 discovery.relabel "journal" {
@@ -234,10 +234,10 @@ loki.process "journal" {
     drop_counter_reason = "line_too_long"
   }
 
-  forward_to = [loki.write.sragent.receiver]
+  forward_to = [loki.write.sreagent.receiver]
 }
 
-loki.write "sragent" {
+loki.write "sreagent" {
   endpoint {
     url = sys.env("SREAGENT_LOKI_PUSH_URL")
     headers = {
@@ -323,13 +323,13 @@ otelcol.processor.batch "applications" {
   send_batch_max_size = 2048
 
   output {
-    metrics = [otelcol.exporter.otlphttp.sragent.input]
-    logs    = [otelcol.exporter.otlphttp.sragent.input]
-    traces  = [otelcol.exporter.otlphttp.sragent.input]
+    metrics = [otelcol.exporter.otlphttp.sreagent.input]
+    logs    = [otelcol.exporter.otlphttp.sreagent.input]
+    traces  = [otelcol.exporter.otlphttp.sreagent.input]
   }
 }
 
-otelcol.exporter.otlphttp "sragent" {
+otelcol.exporter.otlphttp "sreagent" {
   client {
     endpoint = sys.env("SREAGENT_OTLP_HTTP_ENDPOINT")
     headers = {

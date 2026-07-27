@@ -1,4 +1,4 @@
-"""SRAgent control-plane API.
+"""SREAgent control-plane API.
 
 Two rules hold this service together:
   1. The browser never talks to ClickHouse directly. Every panel query goes
@@ -19,7 +19,7 @@ from .db import clickhouse, postgres
 from .routers import catalog, dashboards, incidents, query, slo
 
 app = FastAPI(
-    title="SRAgent API",
+    title="SREAgent API",
     version="0.1.0",
     docs_url="/docs",
     description="Control plane for dashboards, SLOs, alerts and incidents.",
@@ -34,7 +34,7 @@ app.include_router(catalog.router, prefix="/v1", tags=["catalog"])
 
 @app.middleware("http")
 async def observe(request: Request, call_next):
-    """SRAgent emits its own OTLP. A monitoring system you cannot monitor is
+    """SREAgent emits its own OTLP. A monitoring system you cannot monitor is
     a single point of failure you have chosen not to look at."""
     started = time.perf_counter()
     response = await call_next(request)

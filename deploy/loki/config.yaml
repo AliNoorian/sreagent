@@ -1,4 +1,4 @@
-auth_enabled: false        # set true and SRAgent sends X-Scope-OrgID per org
+auth_enabled: false        # set true and SREAgent sends X-Scope-OrgID per org
 server: {http_listen_port: 3100}
 common:
   ring: {kvstore: {store: inmemory}}

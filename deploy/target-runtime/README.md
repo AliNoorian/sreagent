@@ -1,6 +1,6 @@
 # Target runtime telemetry
 
-Run this bundle on every Linux Docker host that SRAgent should observe. It
+Run this bundle on every Linux Docker host that SREAgent should observe. It
 collects locally and sends telemetry outbound to the central data plane; the
 exporter ports are not published.
 

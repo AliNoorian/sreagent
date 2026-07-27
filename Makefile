@@ -7,7 +7,7 @@ help: ## Show this help
 up: .env ## Start the full stack
 	docker compose up -d --build
 	@$(MAKE) --no-print-directory wait
-	@echo "SRAgent is up:  http://localhost:3000"
+	@echo "SREAgent is up:  http://localhost:3000"
 
 .env:
 	cp .env.example .env && echo "Wrote .env from .env.example — review the model plane settings."
