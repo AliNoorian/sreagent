@@ -9,7 +9,8 @@ dist/
 build/
 coverage/
 *.log
-secrets/
+secrets/*
+!secrets/.gitkeep
 
 # Runtime collector state and local textfile metrics.
 deploy/target-runtime/data/

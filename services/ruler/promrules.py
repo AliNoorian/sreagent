@@ -23,8 +23,10 @@ a runbook link with zero extra lookup.
 
 from __future__ import annotations
 
+import json
 import textwrap
 from dataclasses import dataclass
+from urllib.parse import quote
 
 import yaml
 
@@ -60,18 +62,28 @@ class SLO:
         return 1 - self.objective / 100
 
 
+def _label(value: str) -> str:
+    return json.dumps(str(value), ensure_ascii=False)
+
+
 def recording_rules(slo: SLO) -> dict:
     """One error-ratio series per window, plus the objective as a series so
     dashboards and alerts never hardcode the number in two places."""
     rules = []
     for window in WINDOWS + [f"{slo.window_days}d"]:
+        good = f"(sum(rate({slo.good_expr}[{window}])) or vector(0))"
+        total = f"(sum(rate({slo.total_expr}[{window}])) or vector(0))"
         rules.append({
             "record": "slo:error_ratio",
             "expr": textwrap.dedent(f"""
-                1 - (
-                  sum(rate({slo.good_expr}[{window}]))
-                  /
-                  sum(rate({slo.total_expr}[{window}]))
+                clamp_max(
+                  clamp_min(
+                    ({total} - {good})
+                    /
+                    clamp_min({total}, 0.000000000001),
+                    0
+                  ),
+                  1
                 )
             """).strip(),
             "labels": {
@@ -82,7 +94,7 @@ def recording_rules(slo: SLO) -> dict:
 
     rules.append({
         "record": "slo:objective",
-        "expr": str(slo.objective / 100),
+        "expr": f"{slo.objective / 100:.12g}",
         "labels": {"service": slo.service, "slo": slo.name},
     })
 
@@ -90,7 +102,10 @@ def recording_rules(slo: SLO) -> dict:
     # dashboard, the alert and the copilot all read the same number.
     rules.append({
         "record": "slo:burn_rate",
-        "expr": f'slo:error_ratio{{service="{slo.service}",slo="{slo.name}"}} / {slo.budget}',
+        "expr": (
+            f"slo:error_ratio{{service={_label(slo.service)},slo={_label(slo.name)}}} "
+            f"/ {slo.budget:.12g}"
+        ),
         "labels": {"service": slo.service, "slo": slo.name},
     })
 
@@ -99,8 +114,9 @@ def recording_rules(slo: SLO) -> dict:
     rules.append({
         "record": "slo:budget_remaining",
         "expr": (
-            f'clamp_min(1 - (slo:error_ratio{{service="{slo.service}",slo="{slo.name}",'
-            f'window="{slo.window_days}d"}} / {slo.budget}), 0)'
+            f"clamp_min(1 - (slo:error_ratio{{service={_label(slo.service)},"
+            f"slo={_label(slo.name)},window={_label(f'{slo.window_days}d')}}} "
+            f"/ {slo.budget:.12g}), 0)"
         ),
         "labels": {"service": slo.service, "slo": slo.name},
     })
@@ -113,12 +129,12 @@ def alerting_rules(slo: SLO) -> dict:
     recovery."""
     rules = []
     for long_w, short_w, factor, severity in LADDER:
-        selector = f'service="{slo.service}",slo="{slo.name}"'
+        selector = f"service={_label(slo.service)},slo={_label(slo.name)}"
         rules.append({
             "alert": f"SLOBurn{severity.title()}{long_w}",
             "expr": (
                 f'slo:burn_rate{{{selector},window="{long_w}"}} > {factor}\n'
-                f'and\n'
+                f'and ignoring(window)\n'
                 f'slo:burn_rate{{{selector},window="{short_w}"}} > {factor}'
             ),
             # Short `for` on purpose: the short window already provides the
@@ -143,14 +159,14 @@ def alerting_rules(slo: SLO) -> dict:
                     f"{{{{ $value | printf \"%.1f\" }}}}x over {long_w}"
                 ),
                 "description": (
-                    f"At this rate the 30-day error budget is exhausted in "
-                    f"{{{{ with query \"slo:budget_remaining{{service='{slo.service}',"
-                    f"slo='{slo.name}'}}\" }}}}{{{{ . | first | value | printf \"%.0f\" }}}}"
-                    f"{{{{ end }}}}%% remaining."
+                    f"Both the {long_w} and {short_w} windows exceeded the "
+                    f"{factor:g}x burn threshold. Review remaining budget and "
+                    "recent changes in SREAgent."
                 ),
                 "runbook_url": slo.runbook,
                 "sreagent_url": (
-                    f"/watch/{slo.service}?focus=slo:{slo.name}&from=now-6h"
+                    f"/watch/{quote(slo.service, safe='')}?"
+                    f"focus=slo:{quote(slo.name, safe='')}&from=now-6h"
                 ),
                 # The copilot picks this up and starts an investigation the
                 # moment the alert fires, so a first pass is waiting when the
@@ -195,9 +211,23 @@ def render(slos: list[SLO]) -> str:
             groups.append(loki_sli_to_prometheus(slo))
         groups.append(recording_rules(slo))
         groups.append(alerting_rules(slo))
+    try:
+        from promql_parser import parse
+    except ImportError:  # Developer-only fallback; the runtime image pins it.
+        parse = None
+    if parse is not None:
+        for group in groups:
+            for rule in group["rules"]:
+                try:
+                    parse(rule["expr"])
+                except Exception as exc:
+                    name = rule.get("alert") or rule.get("record") or "unnamed rule"
+                    raise ValueError(
+                        f"Generated PromQL is invalid in {group['name']}/{name}: {exc}"
+                    ) from exc
     header = (
         "# Generated by SREAgent from catalog/services/*.yaml — do not edit.\n"
-        "# Regenerate with: sreagent rules render > /etc/prometheus/rules/slo.yml\n"
+        "# Regenerate with: PYTHONPATH=services/ruler python -m ruler render\n"
     )
     return header + yaml.safe_dump({"groups": groups}, sort_keys=False, width=100)
 

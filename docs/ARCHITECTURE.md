@@ -43,6 +43,17 @@ trivially and restore in minutes. pgvector rather than a dedicated vector DB
 because the corpus is thousands of chunks, not billions, and one fewer system
 to operate is worth more than marginal recall.
 
+Managed connection metadata, encrypted credentials, alert routes, queued HTTP
+deliveries, and delivery attempts also live here. A separate monitor process
+checks connection health and claims notification work with row locks. The API
+can scale independently, and restarting it does not lose queued delivery state.
+
+Custom alert actions are structured HTTP requests, never shell commands. Their
+outbound path blocks redirects, metadata/loopback targets, unexpected headers,
+unbounded responses, and private networks that were not explicitly allowlisted.
+Alertmanager remains the primary alerting data plane; the SREAgent receiver is
+an additional route rather than a replacement for native paging.
+
 ### What we give up
 
 Correlation is no longer a single JOIN. Getting from a latency spike to the
@@ -64,36 +75,46 @@ written for the on-call engineer — what happened and what to try — because
 
 ## Query path
 
-Browser → `POST /v1/query` → gateway → the datasource. The browser never holds
-database credentials and never sends arbitrary SQL. The gateway:
+Browser → managed datasource API → gateway → the datasource. The browser never
+holds database credentials. The managed gateway:
 
-- allowlists `SELECT`/`WITH`, rejects DDL and writes
-- validates every referenced table against a known set
-- substitutes `{{from}}`, `{{to}}`, `{{step}}` and dashboard variables
+- injects the caller's tenant into PromQL and LogQL
+- binds credentials and tenant headers only inside the API process
 - picks a bucket width targeting ~400 points, so a 30-day panel costs about
   the same as a 1-hour one
-- caps rows and execution time, and sets `readonly=1` on the connection
-- returns column-oriented frames, plus the rendered SQL so any chart can show
-  exactly what produced it
+- caps series, rows, response bodies, and execution time
+- returns column-oriented frames and the executed scoped expression
 
 The copilot uses the same gateway. That's the point — one enforcement surface,
 so a tool cannot become a bypass.
 
+The legacy `POST /v1/query` ClickHouse SQL endpoint is disabled by default.
+When explicitly enabled, it accepts one `SELECT`, binds values separately,
+restricts every `FROM`/`JOIN` to allowlisted `sreagent.*` telemetry tables,
+and is exposed only to `SREAGENT_RAW_CLICKHOUSE_ORG`. The ClickHouse schema
+does not carry an organization label, so this endpoint must not be shared
+across tenants.
+
 ## Alerting path
 
-The ruler ticks every 30s. For each active SLO it evaluates nine distinct
-windows (5m, 30m, 1h, 2h, 6h, 24h, 3d, plus the full SLO window), computes
-burn rate per window, and applies four fast/slow rules. Two windows must agree
-before anything fires, which kills both the flapping alert and the alert that
-stays latched an hour after recovery.
+The ruler reconciles catalog-defined Prometheus SLIs every 30s. It generates
+recording rules for the required windows (5m, 30m, 1h, 2h, 6h, 24h, 3d, plus
+the full SLO window) and four fast/slow alert rules. Prometheus performs the
+evaluation, and two windows must agree before anything fires. SQL/span and
+Loki predicates are not silently translated into PromQL; those sources need
+their own evaluator.
 
-Firing alerts are deduplicated on a fingerprint of (slo, rule, env), grouped
-per service, and routed by tier: tier 0 pages, tier 1 pages during business
-hours and tickets overnight, tier 2+ always tickets. Routing lives in the
-catalog next to the service, not in a separate Alertmanager config that drifts.
+Alertmanager remains responsible for grouping, inhibition, silences, and
+primary receivers. An optional authenticated webhook copies each group into
+the control plane. Identical transport retries are deduplicated for five
+minutes, while normal repeat notifications still create a new batch.
+Administrator-defined label matchers enqueue one delivery per selected HTTP
+channel; workers claim those records with `FOR UPDATE SKIP LOCKED`, preserve
+one idempotency key across retries, and retain every attempt in Postgres.
 
-Every evaluation is written to `slo_evaluations`, which makes "was it already
-burning before the deploy?" a query instead of an argument.
+This custom delivery path is deliberately additive. PagerDuty, Slack, ticket,
+and other native Alertmanager routes continue to run if the SREAgent API,
+worker, or Postgres is unavailable.
 
 ## Copilot path
 
@@ -127,8 +148,8 @@ is where most of the quality lives; the model is the smaller variable.
 
 - **Prometheus down** → dashboards and copilot lose metrics, but alerting was
   already living there, so the blast radius is the same one you had before.
-  SREAgent emits a dead-man's-switch so external monitoring notices.
-  SREAgent monitoring SREAgent is not sufficient and we don't pretend otherwise.
+  Monitor this stack from an independent system; SREAgent monitoring itself
+  is not sufficient.
 - **SREAgent down** → alerting continues. Prometheus holds the rules,
   Alertmanager holds the routes. You lose the console, the copilot and the
   incident timeline, not the pages. This is the whole reason rules are
@@ -140,5 +161,7 @@ is where most of the quality lives; the model is the smaller variable.
   silent degradation to worse answers.
 - **Ingest backlog** → the collector queues, then drops oldest-first, and
   raises a platform alert. Dropping telemetry beats stalling the app emitting it.
-- **Postgres down** → read-only console from cache, no new incidents, no
-  alert state changes. This is the one to restore first.
+- **Postgres down** → authentication and the management console are
+  unavailable, connection health checks pause, and custom HTTP deliveries
+  queue only at Alertmanager's retry boundary. Native Alertmanager receivers
+  continue. This is the control-plane dependency to restore first.

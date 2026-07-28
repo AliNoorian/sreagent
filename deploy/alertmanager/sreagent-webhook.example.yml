@@ -1,0 +1,16 @@
+# Merge this route and receiver into alertmanager.yml after creating
+# /run/secrets/sreagent/alert-webhook-token. Keep native PagerDuty/Slack routes.
+#
+# route.routes:
+#   - receiver: sreagent-control-plane
+#     continue: true
+#
+# receivers:
+#   - name: sreagent-control-plane
+#     webhook_configs:
+#       - url: http://api:8080/v1/integrations/alertmanager/main
+#         send_resolved: true
+#         http_config:
+#           authorization:
+#             type: Bearer
+#             credentials_file: /run/secrets/sreagent/alert-webhook-token
