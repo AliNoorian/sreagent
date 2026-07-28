@@ -59,6 +59,7 @@ def _channel_public(row) -> ChannelPublic:
         max_retries=int(config.get("max_retries", 2)),
         retry_backoff_s=float(config.get("retry_backoff_s", 1)),
         success_codes=list(config.get("success_codes", [200, 201, 202, 204])),
+        allowed_cidrs=list(config.get("allowed_cidrs") or []),
         tls_verify=bool(config.get("tls_verify", True)),
         custom_ca_configured=bool(config.get("ca_pem")),
         auth_type=auth_type,

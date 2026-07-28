@@ -28,7 +28,10 @@ async def request(
 ) -> Any:
     timeout = float(connection["settings"].get("timeout_s", 10))
     try:
-        base = await validate_outbound_target(connection["url"])
+        base = await validate_outbound_target(
+            connection["url"],
+            list(connection["settings"].get("allowed_cidrs") or []),
+        )
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(timeout, connect=min(timeout, 5)),
             verify=tls_context(connection),

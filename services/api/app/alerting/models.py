@@ -7,7 +7,11 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..connections.models import AuthInput, TLSInput, validate_headers
-from ..security.outbound import normalize_base_url, validate_uid
+from ..security.outbound import (
+    normalize_allowed_cidrs,
+    normalize_base_url,
+    validate_uid,
+)
 
 _TEMPLATE = re.compile(
     r"\{\{\s*([A-Za-z_][A-Za-z0-9_.]*)(?:\s*\|\s*(json|text))?\s*\}\}"
@@ -38,6 +42,7 @@ class ChannelInput(BaseModel):
     max_retries: int = Field(default=2, ge=0, le=5)
     retry_backoff_s: float = Field(default=1, ge=0.1, le=60)
     success_codes: list[int] = Field(default_factory=lambda: [200, 201, 202, 204])
+    allowed_cidrs: list[str] = Field(default_factory=list)
     tls: TLSInput = Field(default_factory=TLSInput)
     auth: AuthInput | None = None
     hmac_secret: str | None = Field(default=None, max_length=4096)
@@ -74,6 +79,11 @@ class ChannelInput(BaseModel):
         if not clean or any(code < 200 or code > 299 for code in clean):
             raise ValueError("success_codes must contain one or more 2xx status codes.")
         return clean
+
+    @field_validator("allowed_cidrs")
+    @classmethod
+    def cidrs_are_safe(cls, value: list[str]) -> list[str]:
+        return normalize_allowed_cidrs(value)
 
     @field_validator("body_template")
     @classmethod
@@ -121,6 +131,7 @@ class ChannelInput(BaseModel):
             "max_retries": self.max_retries,
             "retry_backoff_s": self.retry_backoff_s,
             "success_codes": self.success_codes,
+            "allowed_cidrs": self.allowed_cidrs,
             "tls_verify": self.tls.verify,
             "ca_pem": ca_pem,
         }
@@ -141,6 +152,7 @@ class ChannelPublic(BaseModel):
     max_retries: int
     retry_backoff_s: float
     success_codes: list[int]
+    allowed_cidrs: list[str] = Field(default_factory=list)
     tls_verify: bool
     custom_ca_configured: bool
     auth_type: str

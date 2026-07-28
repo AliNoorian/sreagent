@@ -1,10 +1,8 @@
-"""Single sign-on.
+"""Pre-alpha OpenID Connect sign-on runtime.
 
-Supports any OIDC provider (Okta, Keycloak, Entra ID, Auth0, Google Workspace)
-plus GitHub OAuth, which is not OIDC but is what half of infra teams actually
-use. SAML lives in `saml.py`; LDAP in `ldap.py`. All four converge on the same
-`upsert_identity` call, so group mapping and session issuance have exactly one
-implementation.
+The callback, PKCE, identity upsert, and group-sync mechanics live here.
+Provider provisioning, encryption-key lifecycle, and dashboard management are
+not complete yet. GitHub OAuth, SAML, and LDAP adapters are not implemented.
 
 The part worth reading is `sync_groups`. Getting SSO login right is easy;
 getting *offboarding* right is what matters, and that means group claims are

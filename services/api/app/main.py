@@ -13,8 +13,18 @@ from .auth.oidc import router as oidc_router
 from .auth.rbac import CSRF_COOKIE, SESSION_COOKIE
 from .config import settings
 from .connections.store import seed_connections_from_env
+from .model_provider.store import seed_provider_from_env
 from .db import clickhouse, postgres
-from .routers import alerting, auth, connections, datasource_queries, query
+from .migrations import apply_migrations
+from .routers import (
+    alerting,
+    auth,
+    connections,
+    datasource_queries,
+    model_provider,
+    query,
+    setup,
+)
 from .routers.auth import bootstrap_admin
 from .security.crypto import SecretConfigurationError
 
@@ -22,8 +32,10 @@ from .security.crypto import SecretConfigurationError
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await postgres.connect()
+    await apply_migrations()
     await bootstrap_admin()
     await seed_connections_from_env()
+    await seed_provider_from_env()
     yield
     await clickhouse.close()
     await postgres.close()
@@ -40,6 +52,8 @@ app = FastAPI(
 app.include_router(auth.router, prefix="/v1", tags=["auth"])
 app.include_router(oidc_router, prefix="/v1", tags=["auth"])
 app.include_router(connections.router, prefix="/v1", tags=["connections"])
+app.include_router(model_provider.router, prefix="/v1", tags=["model"])
+app.include_router(setup.router, prefix="/v1", tags=["setup"])
 app.include_router(alerting.router, prefix="/v1", tags=["alerting"])
 app.include_router(datasource_queries.router, prefix="/v1", tags=["query"])
 app.include_router(query.router, prefix="/v1", tags=["query"])

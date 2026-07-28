@@ -64,6 +64,25 @@ class OutboundPolicyTests(unittest.TestCase):
         ):
             self.assertTrue(_allowed_ip(ipaddress.ip_address("10.1.16.12")))
 
+    def test_resource_specific_cidr_does_not_require_global_environment_change(self):
+        module = "app.security.outbound.settings"
+        with patch(
+            module,
+            SimpleNamespace(outbound_allow_cidrs=(), outbound_allow_hosts=()),
+        ):
+            self.assertTrue(
+                _allowed_ip(
+                    ipaddress.ip_address("10.1.16.12"),
+                    ("10.1.16.12/32",),
+                )
+            )
+            self.assertFalse(
+                _allowed_ip(
+                    ipaddress.ip_address("10.1.16.13"),
+                    ("10.1.16.12/32",),
+                )
+            )
+
     def test_metadata_and_loopback_stay_blocked(self):
         module = "app.security.outbound.settings"
         with patch(

@@ -37,11 +37,11 @@ inside its telemetry network. See
 
 **Control plane (Postgres + pgvector).** Low volume, human-curated, must not be
 lost: orgs, users, teams, permissions, folders, the service catalog, SLO
-definitions, dashboards, incidents, timelines, runbook embeddings, and a full
-audit of every model call and permission decision. Small enough to back up
-trivially and restore in minutes. pgvector rather than a dedicated vector DB
-because the corpus is thousands of chunks, not billions, and one fewer system
-to operate is worth more than marginal recall.
+definitions, dashboards, incidents, timelines, managed connections, and
+implemented audit records. The schema also reserves model-run and embedding
+storage for the pre-alpha investigation path. Small enough to back up with
+standard Postgres tooling; restore time depends on the operator's tested
+backup design.
 
 Managed connection metadata, encrypted credentials, alert routes, queued HTTP
 deliveries, and delivery attempts also live here. A separate monitor process
@@ -129,12 +129,17 @@ tool calls         9 read-only tools, each returns its own SQL
    ↓
 output contract    IMPACT / CHANGED / HYPOTHESES / RULED OUT / GAPS / NEXT
    ↓
-persist            copilot_runs + incident_timeline, with every query
+persist            intended: copilot_runs + incident timeline
 ```
 
 If the budget runs out, the loop asks for a partial answer rather than
 returning nothing. A responder with three-quarters of an investigation is
 better off than one with an error message.
+
+This is currently the standalone agent/evaluation design. Provider
+configuration and testing are connected to the dashboard, but the
+authenticated run API, production persistence context, SSE route, and
+dashboard action are still pre-alpha.
 
 ### Why narrow tools instead of `run_sql`
 

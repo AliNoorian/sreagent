@@ -6,7 +6,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from ..security.outbound import normalize_base_url, validate_uid
+from ..security.outbound import (
+    normalize_allowed_cidrs,
+    normalize_base_url,
+    validate_uid,
+)
 
 ConnectionKind = Literal[
     "prometheus", "loki", "tempo", "alertmanager", "clickhouse", "grafana"
@@ -119,6 +123,7 @@ class ConnectionInput(BaseModel):
     timeout_s: float = Field(default=10, ge=1, le=60)
     headers: dict[str, str] = Field(default_factory=dict)
     multi_tenant_header: str | None = Field(default=None, max_length=256)
+    allowed_cidrs: list[str] = Field(default_factory=list)
     tls: TLSInput = Field(default_factory=TLSInput)
     auth: AuthInput | None = None
     clear_secrets: bool = False
@@ -138,6 +143,11 @@ class ConnectionInput(BaseModel):
     @classmethod
     def headers_are_safe(cls, value: dict[str, str]) -> dict[str, str]:
         return validate_headers(value)
+
+    @field_validator("allowed_cidrs")
+    @classmethod
+    def cidrs_are_safe(cls, value: list[str]) -> list[str]:
+        return normalize_allowed_cidrs(value)
 
     @model_validator(mode="after")
     def secret_intent(self):
@@ -159,6 +169,7 @@ class ConnectionInput(BaseModel):
             "timeout_s": self.timeout_s,
             "headers": self.headers,
             "multi_tenant_header": self.multi_tenant_header,
+            "allowed_cidrs": self.allowed_cidrs,
             "tls_verify": self.tls.verify,
             "ca_pem": ca_pem,
         }
@@ -176,6 +187,7 @@ class ConnectionPublic(BaseModel):
     timeout_s: float
     headers: dict[str, str]
     multi_tenant_header: str | None = None
+    allowed_cidrs: list[str] = Field(default_factory=list)
     tls_verify: bool
     custom_ca_configured: bool
     auth_type: AuthKind

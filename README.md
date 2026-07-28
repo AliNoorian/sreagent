@@ -43,11 +43,15 @@ Definitions live in [`dashboards/`](dashboards/) as JSON, provisioned into folde
 
 Grafana's model, because SREs already know it: **orgs** are tenancy boundaries, **teams** grant access at scale, **folders** group dashboards, permissions attach to folders.
 
-- Password (argon2id), OIDC (Okta / Keycloak / Entra ID / Auth0 / Google), GitHub OAuth, SAML, LDAP
-- Service accounts with scoped tokens that can only ever *narrow* their owner's permissions
-- Viewer / Editor / Admin / Owner, expressed as `(scope, action)` grants rather than special cases in code
-- MFA enforceable per role; sessions 12h with a 2h idle cut
-- Append-only audit log — the API role has INSERT and SELECT, no UPDATE, no DELETE
+- Password sign-in (argon2id) with a token-protected first-owner flow
+- Viewer / Editor / Admin / Owner permissions checked by the API
+- Session cookies with CSRF protection, a 12-hour lifetime, and a 2-hour idle limit
+- Audit records for implemented authentication and management operations
+
+The OIDC/PKCE and group-sync runtime is present, but provider provisioning and
+secret rotation are not yet exposed in the dashboard. GitHub OAuth, SAML,
+LDAP, service-account issuance, and MFA enrollment/recovery remain pre-alpha
+work and must not be treated as production controls.
 
 Two parts worth reading in full ([docs/AUTH.md](docs/AUTH.md)):
 
@@ -83,7 +87,10 @@ Prometheus-backed SLIs are reconciled automatically by the ruler. Log-derived
 SLIs remain a pre-alpha extension point; they are not emitted into Prometheus
 until a Loki ruler and remote-write path are configured.
 
-Already running this stack? Point `.env` at it and delete the bundled containers.
+Already running this stack? Start SREAgent normally, then replace the bundled
+defaults in **Admin → Connections** with your existing endpoints. Credentials,
+custom CAs, private-network allowlists, health checks, and default selection
+are all managed there without restarting a container.
 
 ---
 
@@ -92,15 +99,22 @@ Already running this stack? Point `.env` at it and delete the bundled containers
 Install the target bundle on every Linux Docker host you want SREAgent to see:
 
 ```bash
-cp deploy/target-runtime/.env.example deploy/target-runtime/.env
-# Set TARGET_ID, environment, site and the three central ingest endpoints.
-make target-up
+cd deploy/target-runtime
+docker compose up -d
+# Standalone client: docker-compose up -d
 ```
 
 It runs pinned node_exporter and cAdvisor containers, then uses Grafana Alloy
 to remote-write metrics, ship Docker and systemd journal logs, collect selected
 process metrics, and accept application OTLP on ports 4317/4318. Exporter ports
 stay private inside the host's telemetry network.
+
+The local defaults address the central stack through the Docker host gateway.
+Because central ingest ports are loopback-only by default, set
+`OBSERVABILITY_BIND_ADDRESS` to a private host interface before expecting
+delivery. For a remote host, use **Admin → Setup → Target-runtime generator**,
+copy the generated values into an optional `.env`, and restart the target
+bundle.
 
 Promtail is not included because it reached end of life on March 2, 2026.
 Alloy is its supported successor and covers logs, metrics and OpenTelemetry in
@@ -111,37 +125,49 @@ one target-side pipeline. Full deployment, verification and security guidance:
 
 ## Quickstart
 
+Use Docker Engine 20.10 or newer with either the Docker Compose plugin
+(`docker compose version`) or the standalone compatibility client
+(`docker-compose version`). They are different commands; use whichever one
+exists on the host. The plugin is recommended for new installations.
+
 ```bash
 git clone https://github.com/AliNoorian/sreagent.git && cd sreagent
-cp .env.example .env
-openssl rand -base64 32   # put the result in SREAGENT_SECRET_KEY
-make up
+docker compose up -d --build
+# Standalone client: docker-compose up -d --build
 ```
 
 Brings up Postgres, Prometheus, Loki, Tempo, Alertmanager, the OTel Collector,
-and the SREAgent services. Run `make users` to retrieve a generated bootstrap
-password. The fault-injection sample app is still a pre-alpha stub and is not
-part of this startup path.
+and all SREAgent services. No `.env` file or hand-generated secret is required.
+Database migrations run automatically, and the bundled Prometheus, Loki,
+Tempo, and Alertmanager connections are created on first start.
+
+Retrieve the one-time owner setup token:
+
+```bash
+docker compose logs bootstrap-secrets
+# Standalone client: docker-compose logs bootstrap-secrets
+```
+
+Open `http://localhost:3000`, create the owner account in the browser, and use
+**Admin → Setup** as the installation checklist. The fault-injection sample
+app is a pre-alpha stub and is not part of the default startup path.
+
+`.env.example` is now an optional reference for deployment-level overrides
+such as bind addresses, a public URL, secure cookies, or external secret
+management. Dashboard settings do not require a restart.
 
 ### Connect your LLM
 
 SREAgent supports any OpenAI-compatible provider with a custom `/v1` base URL
-and bearer API key:
+and bearer API key. Open **Admin → LLM provider**, enter the provider, custom
+URL, model, key, timeout/retry policy, TLS setting, and any exact private CIDR,
+then choose **Save** and **Test connection**. The key is encrypted before it
+reaches Postgres and is never returned to the browser.
 
-```bash
-LLM_PROVIDER=openai_compatible
-LLM_BASE_URL=https://your-llm.example.com/v1
-LLM_MODEL=your-tool-capable-model
-LLM_API_KEY=your-key                 # local .env only
-make llm-check
-```
-
-In production, set `LLM_API_KEY_FILE` to a mounted secret instead of putting
-the key in an environment file. The endpoint is normalized to `/v1`, transient
-failures are retried, TLS verification is enabled, and status responses never
-contain any part of the key. See [the LLM guide](docs/LLM.md).
-
-No GPU? `LLM_PROVIDER=ollama LLM_MODEL=qwen2.5:14b` runs the copilot on a laptop.
+The endpoint is normalized to `/v1`, redirects are blocked, transient failures
+are retried, and TLS verification is enabled by default. Ollama, vLLM,
+OpenRouter, NVIDIA NIM, and other compatible servers are supported. See
+[the LLM guide](docs/LLM.md).
 
 ### Connect your existing observability stack
 
@@ -169,7 +195,7 @@ never executes shell commands. See
 
 ```
   your services ──OTLP──►┌──────────────────┐
-  exporters ────scrape──►│ OTel Collector   │ tail sampling, PII scrub
+  exporters ────scrape──►│ OTel Collector   │ batching, tail sampling
                          └────┬────┬────┬───┘
                               ▼    ▼    ▼
                     Prometheus  Loki  Tempo        Alertmanager
@@ -220,6 +246,11 @@ remain pre-alpha provisioner work.
 
 Nine read-only tools through the same gateway a human uses, a hard step budget, and an output contract that forces "here's what I couldn't see" next to the answer. Remediation is a `propose_action` card — command, blast radius, verification — that a human clicks. [ADR 0002](docs/adr/0002-copilot-cannot-write.md) argues why auto-remediation is the wrong trade.
 
+The provider configuration and connection test are live. The investigation
+loop and evaluation harness exist in code, but the authenticated investigation
+API, persistence context, streaming endpoint, and dashboard button are not yet
+wired together.
+
 ## It's measured
 
 `make evals` replays recorded incidents against frozen fixtures with planted red herrings, scoring root-cause accuracy, evidence coverage and decoy-chasing. CI fails on a 5% regression.
@@ -238,9 +269,11 @@ mean 0.640 — FAIL, below floor 0.65
 
 Pre-alpha. Solid: schemas, RBAC, managed connections, encrypted credentials,
 connection health, Alertmanager alert/silence management, HTTP notification
-routing, SLO rule generation, dashboard specs, copilot contract, and the eval
-harness. Stubs: panel renderer internals, faultbox, SAML and LDAP adapters, and
-the Grafana dashboard importer.
+routing, SLO rule generation, first-run setup, model-provider management,
+dashboard specs, the copilot contract, and the eval harness. Stubs or
+incomplete paths: live dashboard investigations, panel renderer internals,
+faultbox, external identity-provider management, SAML/LDAP adapters, and the
+Grafana dashboard importer.
 
 Deliberately not planned: an agent that remediates unattended, a query language of our own, per-panel permissions, a hosted version.
 

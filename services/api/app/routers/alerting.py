@@ -164,7 +164,7 @@ async def remove_channel(
         f"alert-channels:uid:{channel['uid']}",
         "allow",
         action="alert_channel.delete",
-        detail={"url": channel["config"]["url"]},
+        detail={"uid": channel["uid"]},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
