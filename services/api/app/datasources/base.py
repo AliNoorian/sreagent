@@ -18,6 +18,7 @@ matcher onto and a naive regex gets it wrong.
 from __future__ import annotations
 
 import abc
+import ssl
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
@@ -106,20 +107,38 @@ class Datasource(abc.ABC):
     async def health(self) -> dict: ...
 
     def _auth_headers(self) -> dict[str, str]:
+        headers = dict(self.settings.get("headers") or {})
         if token := self._secrets.get("bearer_token"):
-            return {"Authorization": f"Bearer {token}"}
-        if (user := self._secrets.get("basic_user")) is not None:
+            headers["Authorization"] = f"Bearer {token}"
+        elif (user := self._secrets.get("basic_user")) is not None:
             import base64
             raw = f"{user}:{self._secrets.get('basic_password','')}".encode()
-            return {"Authorization": f"Basic {base64.b64encode(raw).decode()}"}
+            headers["Authorization"] = f"Basic {base64.b64encode(raw).decode()}"
+        elif secret_headers := self._secrets.get("secret_headers"):
+            headers.update(secret_headers)
         # Multi-tenant Mimir/Loki behind a gateway want the tenant in a header
         # as well as in the matcher. Belt and braces; they fail differently.
-        return {}
+        return headers
 
     def _tenant_headers(self, tenancy: Tenancy) -> dict[str, str]:
         if self.settings.get("multi_tenant_header"):
             return {"X-Scope-OrgID": tenancy.value}
         return {}
+
+    def _headers(self, tenancy: Tenancy) -> dict[str, str]:
+        return {**self._auth_headers(), **self._tenant_headers(tenancy)}
+
+    def _verify(self):
+        if not self.settings.get("tls_verify", True):
+            return False
+        if ca_pem := self.settings.get("ca_pem"):
+            return ssl.create_default_context(cadata=ca_pem)
+        return True
+
+    async def aclose(self) -> None:
+        client = getattr(self, "_client", None)
+        if client is not None:
+            await client.aclose()
 
 
 class DatasourceError(Exception):

@@ -13,6 +13,7 @@
 --   * every mutation lands in audit_log, including reads of secrets
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS citext;
 
 -- ---------------------------------------------------------------------------
 -- Tenancy
@@ -132,7 +133,7 @@ CREATE TABLE api_tokens (
     org_id      uuid NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     user_id     uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,  -- usually a service account
     name        text NOT NULL,
-    prefix      text NOT NULL,               -- sra_sa_xxxxx, shown in the UI for identification
+    prefix      text NOT NULL,               -- sreagent_sa_xxxxx, shown in the UI
     token_hash  bytea NOT NULL UNIQUE,
     scopes      text[] NOT NULL DEFAULT '{}',
     expires_at  timestamptz,                 -- NULL = never, and the UI nags about it
@@ -246,11 +247,11 @@ CROSS JOIN (VALUES
 WHERE o.slug = 'main';
 
 INSERT INTO folders (org_id, slug, title)
-SELECT id, f.slug, f.title FROM orgs
+SELECT o.id, f.slug, f.title FROM orgs AS o
 CROSS JOIN (VALUES
     ('command',  'Command · fleet and SLO management'),
     ('watch',    'Watch · service monitoring'),
     ('alerts',   'Alerts · firing, silences and on-call'),
     ('team',     'Team dashboards')
 ) AS f(slug, title)
-WHERE slug = 'main';
+WHERE o.slug = 'main';

@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -26,12 +27,14 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, Response
 
 from ..db import postgres
+from ..config import settings
 
 hasher = PasswordHasher(time_cost=3, memory_cost=64 * 1024, parallelism=4)
 
-SESSION_COOKIE = "sra_session"
-SESSION_TTL = timedelta(hours=12)
-SESSION_IDLE = timedelta(hours=2)
+SESSION_COOKIE = "sreagent_session"
+CSRF_COOKIE = "sreagent_csrf"
+SESSION_TTL = timedelta(hours=int(os.getenv("AUTH_SESSION_TTL_HOURS", "12")))
+SESSION_IDLE = timedelta(hours=int(os.getenv("AUTH_SESSION_IDLE_HOURS", "2")))
 ROLE_ORDER = {"viewer": 0, "editor": 1, "admin": 2, "owner": 3}
 
 
@@ -118,6 +121,7 @@ WHERE p.org_id = me.org_id
         p.user_id = me.user_id
      OR p.team_id IN (SELECT team_id FROM my_teams)
      OR p.builtin_role = (SELECT role FROM my_role)
+     OR (p.builtin_role = 'admin' AND (SELECT role FROM my_role) = 'owner')
      OR (p.builtin_role = 'editor' AND (SELECT role FROM my_role) IN ('admin','owner'))
      OR (p.builtin_role = 'viewer' AND (SELECT role FROM my_role) IN ('editor','admin','owner'))
   )
@@ -262,8 +266,9 @@ async def audit(principal: Principal | None, scope: str, outcome: str,
 
 
 async def issue_session(response: Response, user_id: str, org_id: str,
-                        request: Request, mfa_satisfied: bool) -> str:
-    raw, digest = new_token("sra_sess")
+                        request: Request, mfa_satisfied: bool) -> tuple[str, str]:
+    raw, digest = new_token("sre_sess")
+    csrf = secrets.token_urlsafe(32)
     await postgres.execute(
         """INSERT INTO sessions (user_id, org_id, token_hash, user_agent, ip,
                                  mfa_satisfied, expires_at)
@@ -273,7 +278,13 @@ async def issue_session(response: Response, user_id: str, org_id: str,
     )
     response.set_cookie(
         SESSION_COOKIE, raw,
-        httponly=True, secure=True, samesite="lax",
+        httponly=True, secure=settings.cookie_secure, samesite="strict",
         max_age=int(SESSION_TTL.total_seconds()), path="/",
     )
-    return raw
+    response.set_cookie(
+        CSRF_COOKIE, csrf,
+        httponly=False, secure=settings.cookie_secure, samesite="strict",
+        max_age=int(SESSION_TTL.total_seconds()), path="/",
+    )
+    response.headers["X-CSRF-Token"] = csrf
+    return raw, csrf

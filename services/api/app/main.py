@@ -1,45 +1,77 @@
-"""SREAgent control-plane API.
-
-Two rules hold this service together:
-  1. The browser never talks to ClickHouse directly. Every panel query goes
-     through /v1/query, which enforces tenancy, row limits and a statement
-     allowlist, and returns a stable column-oriented frame.
-  2. Nothing here is stateful. Scale it horizontally behind any load balancer.
-"""
+"""SREAgent control-plane API."""
 
 from __future__ import annotations
 
+import hmac
 import time
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from .auth.oidc import router as oidc_router
+from .auth.rbac import CSRF_COOKIE, SESSION_COOKIE
 from .config import settings
+from .connections.store import seed_connections_from_env
 from .db import clickhouse, postgres
-from .routers import catalog, dashboards, incidents, query, slo
+from .routers import alerting, auth, connections, datasource_queries, query
+from .routers.auth import bootstrap_admin
+from .security.crypto import SecretConfigurationError
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await postgres.connect()
+    await bootstrap_admin()
+    await seed_connections_from_env()
+    yield
+    await clickhouse.close()
+    await postgres.close()
+
 
 app = FastAPI(
     title="SREAgent API",
-    version="0.1.0",
+    version="0.2.0",
     docs_url="/docs",
-    description="Control plane for dashboards, SLOs, alerts and incidents.",
+    description="Control plane for telemetry connections, SLOs, alerts and incidents.",
+    lifespan=lifespan,
 )
 
+app.include_router(auth.router, prefix="/v1", tags=["auth"])
+app.include_router(oidc_router, prefix="/v1", tags=["auth"])
+app.include_router(connections.router, prefix="/v1", tags=["connections"])
+app.include_router(alerting.router, prefix="/v1", tags=["alerting"])
+app.include_router(datasource_queries.router, prefix="/v1", tags=["query"])
 app.include_router(query.router, prefix="/v1", tags=["query"])
-app.include_router(dashboards.router, prefix="/v1", tags=["dashboards"])
-app.include_router(slo.router, prefix="/v1", tags=["slo"])
-app.include_router(incidents.router, prefix="/v1", tags=["incidents"])
-app.include_router(catalog.router, prefix="/v1", tags=["catalog"])
+
+
+@app.exception_handler(SecretConfigurationError)
+async def secret_configuration_error(_request: Request, exc: SecretConfigurationError):
+    return JSONResponse({"detail": str(exc)}, status_code=503)
 
 
 @app.middleware("http")
-async def observe(request: Request, call_next):
-    """SREAgent emits its own OTLP. A monitoring system you cannot monitor is
-    a single point of failure you have chosen not to look at."""
+async def security_and_observability(request: Request, call_next):
     started = time.perf_counter()
+    # Cookie-authenticated mutations use a double-submit CSRF token. Bearer
+    # clients and the Alertmanager webhook are not browser-cookie flows.
+    if (
+        request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        and request.cookies.get(SESSION_COOKIE)
+        and not request.headers.get("Authorization")
+        and request.url.path != "/v1/auth/login"
+    ):
+        cookie = request.cookies.get(CSRF_COOKIE, "")
+        header = request.headers.get("X-CSRF-Token", "")
+        if not cookie or not header or not hmac.compare_digest(cookie, header):
+            return JSONResponse({"detail": "CSRF token is missing or invalid."}, status_code=403)
+
     response = await call_next(request)
     duration_ms = (time.perf_counter() - started) * 1000
     response.headers["Server-Timing"] = f"app;dur={duration_ms:.1f}"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -50,9 +82,10 @@ async def healthz():
 
 @app.get("/readyz", include_in_schema=False)
 async def readyz():
-    checks = {
-        "clickhouse": await clickhouse.ping(),
-        "postgres": await postgres.ping(),
-    }
-    code = 200 if all(checks.values()) else 503
-    return JSONResponse({"checks": checks}, status_code=code)
+    # ClickHouse is optional and managed connections may be intentionally
+    # offline. Postgres is the only hard dependency for the control plane.
+    ready = await postgres.ping()
+    return JSONResponse(
+        {"checks": {"postgres": ready}},
+        status_code=200 if ready else 503,
+    )

@@ -35,9 +35,12 @@ services:
       - --web.enable-lifecycle            # lets the ruler hot-reload generated SLO rules
     volumes:
       - ./deploy/prometheus:/etc/prometheus:ro
+      - generated-rules:/etc/prometheus/generated:ro
       - prom-data:/prometheus
     ports:
       - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:9090:9090"
+    depends_on:
+      rules-init: {condition: service_completed_successfully}
 
   loki:
     image: grafana/loki:3.2.0
@@ -59,7 +62,9 @@ services:
 
   alertmanager:
     image: prom/alertmanager:v0.27.0
-    volumes: ["./deploy/alertmanager:/etc/alertmanager:ro"]
+    volumes:
+      - ./deploy/alertmanager:/etc/alertmanager:ro
+      - ./secrets:/run/secrets/sreagent:ro
     ports: ["9093:9093"]
 
   # Optional. ClickHouse is only needed for high-cardinality analytics that
@@ -92,27 +97,67 @@ services:
     build: ./services/api
     ports: ["8080:8080"]
     environment:
-      SREAGENT_SECRET_KEY: ${SREAGENT_SECRET_KEY:?set a 32-byte secret in .env}
-    volumes: ["./catalog:/catalog:ro", "./dashboards:/dashboards:ro"]
+      SREAGENT_SECRET_KEY: ${SREAGENT_SECRET_KEY:-}
+      SREAGENT_SECRET_KEY_FILE: ${SREAGENT_SECRET_KEY_FILE:-}
+    volumes:
+      - ./catalog:/catalog:ro
+      - ./dashboards:/dashboards:ro
+      - ./secrets:/run/secrets/sreagent:ro
+
+  monitor:
+    <<: *py
+    build: ./services/api
+    command: ["python", "-m", "app.monitor"]
+    environment:
+      SREAGENT_SECRET_KEY: ${SREAGENT_SECRET_KEY:-}
+      SREAGENT_SECRET_KEY_FILE: ${SREAGENT_SECRET_KEY_FILE:-}
+    volumes:
+      - ./secrets:/run/secrets/sreagent:ro
+
+  rules-init:
+    image: busybox:1.36.1
+    user: "0:0"
+    restart: "no"
+    command: ["sh", "-c", "chown -R 10001:10001 /rules && chmod 0775 /rules"]
+    volumes: ["generated-rules:/rules"]
 
   ruler:
-    <<: *py
+    restart: unless-stopped
+    env_file: [.env]
     build: ./services/ruler
     command: ["python", "-m", "ruler", "--reconcile-prometheus", "--interval", "30"]
-    volumes: ["./deploy/prometheus/rules:/rules"]
+    environment:
+      CATALOG_DIR: /catalog/services
+      RULE_OUTPUT: /rules/slo.yml
+      PROMETHEUS_RELOAD_URL: http://prometheus:9090/-/reload
+    volumes:
+      - ./catalog:/catalog:ro
+      - generated-rules:/rules
+    depends_on:
+      prometheus: {condition: service_started}
+      rules-init: {condition: service_completed_successfully}
 
   copilot:
     <<: *py
     build: ./services/copilot
-    ports: ["8081:8081"]
+    ports: ["127.0.0.1:8081:8081"]
     volumes: ["./runbooks:/runbooks:ro"]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8081/readyz')"
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   web:
     build: ./web
     environment:
       SREAGENT_API: http://api:8080
     ports: ["3000:3000"]
-    depends_on: [api]
+    depends_on: [api, copilot]
 
   faultbox:
     profiles: ["demo"]
@@ -122,4 +167,10 @@ services:
       OTEL_SERVICE_NAME: checkout
     ports: ["8090:8090"]
 
-volumes: {pg-data: {}, prom-data: {}, loki-data: {}, tempo-data: {}, ch-data: {}}
+volumes:
+  pg-data: {}
+  prom-data: {}
+  loki-data: {}
+  tempo-data: {}
+  ch-data: {}
+  generated-rules: {}

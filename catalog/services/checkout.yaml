@@ -1,5 +1,6 @@
-# One file per service. This is the only thing a team has to write.
-# `make apply` turns it into dashboards, SLOs, alert routes and a runbook stub.
+# One file per service. The ruler reads compatible Prometheus SLO expressions
+# and reconciles recording/alerting rules; other catalog provisioners remain
+# pre-alpha.
 apiVersion: sreagent/v1
 kind: Service
 metadata:
@@ -28,19 +29,21 @@ spec:
       objective: 99.9
       window: 30d
       indicator:
-        source: spans
-        filter: "name = 'POST /checkout'"
-        good:  "status != 'error' AND http_status < 500"
-        total: "1"
+        source: prometheus
+        good: >-
+          http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout",http_response_status_code!~"5.."}
+        total: >-
+          http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout"}
 
     - name: latency
       objective: 99.0           # 99% of requests under the threshold
       window: 30d
       indicator:
-        source: spans
-        filter: "name = 'POST /checkout'"
-        good:  "duration_ms <= 800"
-        total: "1"
+        source: prometheus
+        good: >-
+          http_server_request_duration_seconds_bucket{service_name="checkout",http_route="/checkout",le="0.8"}
+        total: >-
+          http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout"}
 
   # Anything the copilot should know that isn't in the telemetry.
   context: |

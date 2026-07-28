@@ -79,7 +79,9 @@ SREAgent is not a storage engine. It reads through a datasource interface with f
 
 The SLO engine **generates Prometheus rules rather than evaluating in-app** ([`services/ruler/promrules.py`](services/ruler/promrules.py)). Recording rules precompute error ratios per window; alerting rules implement the multiwindow multi-burn-rate ladder from the SRE Workbook. Three reasons: dashboards get 30-day windows for free, Alertmanager already solves grouping and inhibition better than we would, and — the one that matters — **alerting keeps working when SREAgent is down**. A monitoring system that stops alerting when its own UI restarts is not monitoring.
 
-Loki-defined SLIs write into the same `slo:*` series through Loki's ruler, so a team whose only reliable signal is an nginx access log gets real SLOs without instrumenting anything, and the burn-rate engine can't tell the difference.
+Prometheus-backed SLIs are reconciled automatically by the ruler. Log-derived
+SLIs remain a pre-alpha extension point; they are not emitted into Prometheus
+until a Loki ruler and remote-write path are configured.
 
 Already running this stack? Point `.env` at it and delete the bundled containers.
 
@@ -112,22 +114,54 @@ one target-side pipeline. Full deployment, verification and security guidance:
 ```bash
 git clone https://github.com/AliNoorian/sreagent.git && cd sreagent
 cp .env.example .env
-openssl rand -base64 32   # → SREAGENT_SECRET_KEY
-make demo
+openssl rand -base64 32   # put the result in SREAGENT_SECRET_KEY
+make up
 ```
 
-Brings up Postgres, Prometheus, Loki, Tempo, Alertmanager, the OTel Collector, the four SREAgent services, and **faultbox** — a checkout service you're allowed to break. The bootstrap admin password prints to the log.
+Brings up Postgres, Prometheus, Loki, Tempo, Alertmanager, the OTel Collector,
+and the SREAgent services. Run `make users` to retrieve a generated bootstrap
+password. The fault-injection sample app is still a pre-alpha stub and is not
+part of this startup path.
+
+### Connect your LLM
+
+SREAgent supports any OpenAI-compatible provider with a custom `/v1` base URL
+and bearer API key:
 
 ```bash
-make chaos KIND=latency      # p99 climbs, errors flat, budget burns slowly
-make chaos KIND=errors       # pages in about four minutes
-make chaos KIND=leak         # memory climbs 20 min, then errors — the slow one
-make chaos KIND=dependency   # checkout looks broken, fraud-scoring is the cause
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=https://your-llm.example.com/v1
+LLM_MODEL=your-tool-capable-model
+LLM_API_KEY=your-key                 # local .env only
+make llm-check
 ```
 
-The fourth is the one to sit with: symptom and cause in different services, which is what nearly every real incident looks like and nearly no tutorial covers.
+In production, set `LLM_API_KEY_FILE` to a mounted secret instead of putting
+the key in an environment file. The endpoint is normalized to `/v1`, transient
+failures are retried, TLS verification is enabled, and status responses never
+contain any part of the key. See [the LLM guide](docs/LLM.md).
 
 No GPU? `LLM_PROVIDER=ollama LLM_MODEL=qwen2.5:14b` runs the copilot on a laptop.
+
+### Connect your existing observability stack
+
+Open **Admin → Connections** to add Prometheus-compatible, Loki, Tempo,
+Alertmanager, ClickHouse, and Grafana endpoints such as:
+
+```text
+Prometheus  http://10.1.16.12:9090
+Grafana     http://10.1.16.12:8585
+```
+
+Connections support Basic/Bearer/custom-header authentication, encrypted
+credentials, TLS/custom CA, health tests, and default selection. Private
+addresses require an explicit outbound CIDR allowlist.
+
+**Admin → Alert management** adds live Alertmanager alerts and silences plus
+safe custom HTTP notification channels, matcher routes, bounded retries, HMAC
+signing, and delivery history. It provides a redacted curl-style preview but
+never executes shell commands. See
+[Connections and alert management](docs/CONNECTIONS_AND_ALERTING.md).
 
 ---
 
@@ -167,7 +201,7 @@ Detail and reasoning: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
-## One service file produces everything
+## Catalog-driven SLO rules
 
 ```yaml
 # catalog/services/checkout.yaml
@@ -177,7 +211,10 @@ spec:
     - {name: availability, objective: 99.9, window: 30d, indicator: {...}}
 ```
 
-`make apply` turns that into Prometheus recording and alerting rules, an Alertmanager route matched on tier, a Watch dashboard, a Command table row, folder permissions for the owning team, and a runbook stub. A team that registers a service on Monday is monitored on Monday.
+The ruler watches these files and reconciles Prometheus recording and
+multi-window alerting rules every 30 seconds. Run `make rules` to force an
+immediate reconciliation. Dashboard, folder-permission, and runbook generation
+remain pre-alpha provisioner work.
 
 ## The copilot cannot touch production
 
@@ -199,10 +236,14 @@ mean 0.640 — FAIL, below floor 0.65
 
 ## Status
 
-Pre-alpha. Solid: schemas, RBAC and tenancy enforcement, the datasource layer, SLO rule generation, dashboard specs, copilot contract, eval harness. Stubs: panel renderer internals, faultbox, SAML and LDAP adapters, the Grafana dashboard importer.
+Pre-alpha. Solid: schemas, RBAC, managed connections, encrypted credentials,
+connection health, Alertmanager alert/silence management, HTTP notification
+routing, SLO rule generation, dashboard specs, copilot contract, and the eval
+harness. Stubs: panel renderer internals, faultbox, SAML and LDAP adapters, and
+the Grafana dashboard importer.
 
 Deliberately not planned: an agent that remediates unattended, a query language of our own, per-panel permissions, a hosted version.
 
-**Docs:** [Architecture](docs/ARCHITECTURE.md) · [Auth](docs/AUTH.md) · [Running your own model](docs/LLM.md) · [Onboarding](docs/ONBOARDING.md) · [ADRs](docs/adr/)
+**Docs:** [Architecture](docs/ARCHITECTURE.md) · [Connections and alerts](docs/CONNECTIONS_AND_ALERTING.md) · [Auth](docs/AUTH.md) · [Running your own model](docs/LLM.md) · [Onboarding](docs/ONBOARDING.md) · [ADRs](docs/adr/)
 
 Apache 2.0.
