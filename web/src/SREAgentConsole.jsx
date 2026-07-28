@@ -205,6 +205,77 @@ const Sev = ({ s }) => {
 };
 
 /* --- login ---------------------------------------------------------------- */
+function FirstRunSetup({ onComplete }) {
+  const [token, setToken] = useState("");
+  const [login, setLogin] = useState("admin");
+  const [name, setName] = useState("SREAgent Administrator");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (password.length < 12) {
+      setError("Use a password with at least 12 characters.");
+      return;
+    }
+    if (password !== confirm) {
+      setError("The passwords do not match.");
+      return;
+    }
+    setBusy(true); setError("");
+    try {
+      const user = await apiFetch("/auth/bootstrap", {
+        method: "POST",
+        body: JSON.stringify({ setup_token: token, login, name, password }),
+      });
+      onComplete({
+        ...user,
+        role: user.role[0].toUpperCase() + user.role.slice(1),
+        via: "first-run setup",
+      });
+    } catch (exception) {
+      setError(exception.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <div style={{ minHeight: 780, background: C.bg, color: C.text,
+    fontFamily: SANS, display: "grid", placeItems: "center",
+    border: `1px solid ${C.line}`, borderRadius: 5 }}>
+    <div style={{ width: "min(620px, calc(100% - 48px))", background: C.panel,
+      border: `1px solid ${C.line}`, borderRadius: 5, padding: 28 }}>
+      <Label>First-run setup</Label>
+      <div style={{ font: `500 23px ${SANS}`, marginTop: 8 }}>Create the first owner</div>
+      <div style={{ font: `400 12px/1.7 ${SANS}`, color: C.muted, margin: "10px 0 22px" }}>
+        SREAgent is running. Retrieve the one-time token with{" "}
+        <code style={{ color: C.ice }}>docker compose logs bootstrap-secrets</code>
+        {" "}(or <code style={{ color: C.ice }}>docker-compose logs bootstrap-secrets</code>),
+        then create the owner account here. The token becomes unusable after this step.
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        <Field label="setup token" wide><TextInput type="password" value={token}
+          autoComplete="off" onChange={(event) => setToken(event.target.value)} /></Field>
+        <Field label="login"><TextInput value={login}
+          onChange={(event) => setLogin(event.target.value)} /></Field>
+        <Field label="display name"><TextInput value={name}
+          onChange={(event) => setName(event.target.value)} /></Field>
+        <Field label="password"><TextInput type="password" value={password}
+          autoComplete="new-password" onChange={(event) => setPassword(event.target.value)} /></Field>
+        <Field label="confirm password"><TextInput type="password" value={confirm}
+          autoComplete="new-password" onChange={(event) => setConfirm(event.target.value)}
+          onKeyDown={(event) => event.key === "Enter" && submit()} /></Field>
+      </div>
+      {error && <div style={{ color: C.rose, font: `400 11px ${MONO}`, marginTop: 12 }}>{error}</div>}
+      <Btn kind="primary" disabled={busy || !token || !login || !name}
+        onClick={submit} style={{ marginTop: 18, width: "100%", padding: "11px 0" }}>
+        {busy ? "Creating owner…" : "Complete first-run setup"}
+      </Btn>
+    </div>
+  </div>;
+}
+
 function Login({ onIn }) {
   const [mode, setMode] = useState("form");
   const [email, setEmail] = useState("admin");
@@ -336,8 +407,8 @@ function Login({ onIn }) {
               </Btn>
 
               <div style={{ font: `400 10.5px/1.7 ${SANS}`, color: C.dim, marginTop: 18 }}>
-                Admins are required to confirm a second factor. Sessions last 12 hours
-                and end after 2 hours idle.
+                Sessions last 12 hours and end after 2 hours idle. MFA enrollment
+                and recovery are not yet available in this pre-alpha build.
               </div>
             </>
           )}
@@ -807,68 +878,91 @@ inhibit: page suppresses ticket
 
 /* --- Admin ---------------------------------------------------------------- */
 function LLMProviderPanel() {
+  const blank = {
+    provider: "openai_compatible", base_url: "", model: "", enabled: true,
+    api_key: "", clear_api_key: false, request_timeout_s: 120,
+    connect_timeout_s: 10, max_retries: 2, retry_backoff_s: 0.5,
+    max_output_tokens: 4096, temperature: 0.1, verify_tls: true,
+    allowed_cidrs: "",
+  };
   const [status, setStatus] = useState(null);
+  const [form, setForm] = useState(blank);
   const [loading, setLoading] = useState(true);
-  const [adminToken, setAdminToken] = useState("");
-  const [testResult, setTestResult] = useState("");
+  const [feedback, setFeedback] = useState("");
   const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const loadStatus = async () => {
     setLoading(true);
     try {
-      const response = await fetch("/copilot-api/v1/llm/status", {
-        headers: { Accept: "application/json" },
-      });
-      const body = await response.json();
-      setStatus({ ...body, ok: response.ok });
-    } catch {
-      setStatus({
-        ok: false,
-        configured: false,
-        reason: "copilot runtime is not reachable from this preview",
-      });
+      const body = await apiFetch("/admin/llm");
+      setStatus(body);
+      if (body.provider) {
+        setForm({
+          ...blank, ...body.provider, api_key: "", clear_api_key: false,
+          allowed_cidrs: (body.provider.allowed_cidrs || []).join(", "),
+        });
+      }
+    } catch (error) {
+      setFeedback(error.message);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => { loadStatus(); }, []);
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
 
-  const testConnection = async () => {
-    if (!adminToken) {
-      setTestResult("Enter the SREAgent admin token first.");
-      return;
-    }
-    setTesting(true);
-    setTestResult("");
+  const payload = () => ({
+    provider: form.provider,
+    base_url: form.base_url,
+    model: form.model,
+    enabled: form.enabled,
+    api_key: form.api_key || null,
+    clear_api_key: form.clear_api_key,
+    request_timeout_s: Number(form.request_timeout_s),
+    connect_timeout_s: Number(form.connect_timeout_s),
+    max_retries: Number(form.max_retries),
+    retry_backoff_s: Number(form.retry_backoff_s),
+    max_output_tokens: Number(form.max_output_tokens),
+    temperature: Number(form.temperature),
+    verify_tls: form.verify_tls,
+    allowed_cidrs: form.allowed_cidrs.split(",").map((item) => item.trim()).filter(Boolean),
+  });
+
+  const save = async () => {
+    setSaving(true); setFeedback("");
     try {
-      const response = await fetch("/copilot-api/v1/llm/test", {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${adminToken}`,
-        },
+      await apiFetch("/admin/llm", {
+        method: "PUT", body: JSON.stringify(payload()),
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.detail || `HTTP ${response.status}`);
-      const modelState = body.model_available === false ? "model not listed" : "model available";
-      setTestResult(`Connected in ${body.latency_ms}ms · ${modelState}`);
+      setFeedback("Model provider saved. The copilot will reload it without a container restart.");
+      setForm((current) => ({ ...current, api_key: "", clear_api_key: false }));
       await loadStatus();
     } catch (error) {
-      setTestResult(`Connection failed · ${error.message}`);
+      setFeedback(error.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const testConnection = async () => {
+    setTesting(true);
+    setFeedback("");
+    try {
+      const body = await apiFetch("/admin/llm/test", { method: "POST" });
+      const modelState = body.model_available === false ? "model not listed" : "model available";
+      setFeedback(`Connected in ${body.latency_ms}ms · ${modelState}`);
+      await loadStatus();
+    } catch (error) {
+      setFeedback(`Connection failed · ${error.message}`);
     } finally {
       setTesting(false);
     }
   };
 
   const configured = status?.configured === true;
-  const statusColor = configured ? C.mint : status?.ok === false ? C.rose : C.dim;
-  const field = (label, value) => (
-    <label key={label}>
-      <Label style={{ marginBottom: 6 }}>{label}</Label>
-      <input value={value} readOnly style={{ ...inputStyle, color: C.muted }} />
-    </label>
-  );
+  const statusColor = configured ? C.mint : C.gold;
 
   return (
     <Panel title="LLM provider" style={{ gridColumn: "span 2" }}
@@ -877,35 +971,47 @@ function LLMProviderPanel() {
           {loading ? "checking…" : configured ? "configured" : "needs configuration"}
         </span>
       }
-      note="Runtime values come from LLM_BASE_URL, LLM_MODEL and LLM_API_KEY or LLM_API_KEY_FILE. The provider key never reaches the browser.">
-      <div style={{ display: "grid", gridTemplateColumns: ".8fr 1.5fr 1.2fr", gap: 10 }}>
-        {field("provider", status?.provider || "openai_compatible")}
-        {field("custom /v1 base URL", status?.base_url || "https://llm.example.com/v1")}
-        {field("model", status?.model || "your-tool-capable-model")}
+      note="Settings are stored in Postgres. The API key is encrypted before storage and is never returned to the browser.">
+      <div style={{ display: "grid", gridTemplateColumns: ".8fr 1.7fr 1.2fr", gap: 10 }}>
+        <Field label="provider"><SelectInput value={form.provider}
+          onChange={(event) => set("provider", event.target.value)}>
+          {["openai_compatible","openai","openrouter","vllm","nim","ollama","anthropic"]
+            .map((provider) => <option key={provider}>{provider}</option>)}
+        </SelectInput></Field>
+        <Field label="custom base URL"><TextInput value={form.base_url}
+          placeholder="https://provider.example.com/v1"
+          onChange={(event) => set("base_url", event.target.value)} /></Field>
+        <Field label="model"><TextInput value={form.model}
+          placeholder="your-tool-capable-model"
+          onChange={(event) => set("model", event.target.value)} /></Field>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 10,
-        alignItems: "end", marginTop: 11 }}>
-        {field("provider API key", status?.api_key_configured ? "Configured ••••••••••••" : "Not configured")}
-        <label>
-          <Label style={{ marginBottom: 6 }}>SREAgent admin token</Label>
-          <input type="password" value={adminToken}
-            onChange={(event) => setAdminToken(event.target.value)}
-            autoComplete="off" placeholder="Required only for connection test"
-            style={inputStyle} />
-        </label>
-        <Btn kind="primary" disabled={testing || !configured} onClick={testConnection}
-          style={{ minWidth: 142, height: 37 }}>
-          {testing ? "Testing…" : "Test connection"}
-        </Btn>
+      <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr .7fr .7fr .7fr", gap: 10,
+        marginTop: 11 }}>
+        <Field label="provider API key"><TextInput type="password" value={form.api_key}
+          autoComplete="new-password"
+          placeholder={status?.provider?.api_key_configured ? "Configured; blank preserves it" : "Required unless using Ollama"}
+          onChange={(event) => set("api_key", event.target.value)} /></Field>
+        <Field label="allowed private CIDRs"><TextInput value={form.allowed_cidrs}
+          placeholder="10.1.16.12/32"
+          onChange={(event) => set("allowed_cidrs", event.target.value)} /></Field>
+        <Field label="request timeout"><TextInput type="number" value={form.request_timeout_s}
+          onChange={(event) => set("request_timeout_s", event.target.value)} /></Field>
+        <Field label="connect timeout"><TextInput type="number" value={form.connect_timeout_s}
+          onChange={(event) => set("connect_timeout_s", event.target.value)} /></Field>
+        <Field label="retries"><TextInput type="number" value={form.max_retries}
+          onChange={(event) => set("max_retries", event.target.value)} /></Field>
       </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10,
-        minHeight: 18, font: `400 10.5px ${MONO}`, color: testResult.startsWith("Connected") ? C.mint : C.gold }}>
-        <span>{testResult || status?.reason || "Bearer authentication · TLS verification · bounded retries"}</span>
-        <button onClick={loadStatus} style={{ marginLeft: "auto", background: "none",
-          border: "none", color: C.ice, font: `500 10px ${MONO}`, cursor: "pointer" }}>
-          refresh status
-        </button>
+      <div style={{ display: "flex", gap: 18, alignItems: "center", marginTop: 12 }}>
+        <Check checked={form.enabled} onChange={(value) => set("enabled", value)}>enabled</Check>
+        <Check checked={form.verify_tls} onChange={(value) => set("verify_tls", value)}>verify TLS</Check>
+        {status?.provider?.api_key_configured && <Check checked={form.clear_api_key}
+          onChange={(value) => set("clear_api_key", value)}>clear stored API key</Check>}
+        <Btn disabled={testing || !configured} onClick={testConnection}
+          style={{ marginLeft: "auto" }}>{testing ? "Testing…" : "Test connection"}</Btn>
+        <Btn kind="primary" disabled={saving || !form.base_url || !form.model}
+          onClick={save}>{saving ? "Saving…" : "Save provider"}</Btn>
       </div>
+      <div style={{ marginTop: 10 }}><Feedback value={feedback} /></div>
     </Panel>
   );
 }
@@ -945,6 +1051,7 @@ const blankConnection = {
   uid: "", kind: "prometheus", name: "", url: "", description: "",
   enabled: true, is_default: false, timeout_s: 10, headers: "{}",
   multi_tenant_header: "", tls_verify: true, ca_pem: "", clear_custom_ca: false,
+  allowed_cidrs: "",
   auth_type: "none", username: "", secret: "", secret_headers: "{}",
   replace_credentials: true, clear_secrets: false,
 };
@@ -954,6 +1061,7 @@ function connectionForm(item) {
   return {
     ...blankConnection, ...item,
     headers: JSON.stringify(item.headers || {}, null, 2),
+    allowed_cidrs: (item.allowed_cidrs || []).join(", "),
     auth_type: item.auth_type || "none",
     multi_tenant_header: item.multi_tenant_header || "",
     replace_credentials: false,
@@ -973,7 +1081,11 @@ function ConnectionsPanel() {
     try { setItems(await apiFetch("/admin/connections")); }
     catch (error) { setFeedback(error.message); }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(load, 15000);
+    return () => window.clearInterval(timer);
+  }, []);
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
 
   const payload = () => {
@@ -982,6 +1094,7 @@ function ConnectionsPanel() {
       description: form.description, enabled: form.enabled, is_default: form.is_default,
       timeout_s: Number(form.timeout_s), headers: JSON.parse(form.headers || "{}"),
       multi_tenant_header: form.multi_tenant_header || null,
+      allowed_cidrs: form.allowed_cidrs.split(",").map((item) => item.trim()).filter(Boolean),
       tls: { verify: form.tls_verify, ca_pem: form.ca_pem || null },
       clear_custom_ca: form.clear_custom_ca,
       clear_secrets: form.clear_secrets,
@@ -1098,7 +1211,7 @@ function ConnectionsPanel() {
           <Field label="base URL"><TextInput value={form.url} placeholder="http://10.1.16.12:9090"
             onChange={(e) => set("url", e.target.value)} /></Field>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1.5fr .7fr .8fr 1fr", gap: 10, marginTop: 10 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1.3fr .6fr .8fr 1fr 1.2fr", gap: 10, marginTop: 10 }}>
           <Field label="description"><TextInput value={form.description}
             onChange={(e) => set("description", e.target.value)} /></Field>
           <Field label="timeout seconds"><TextInput type="number" min="1" max="60" value={form.timeout_s}
@@ -1111,6 +1224,9 @@ function ConnectionsPanel() {
           <Field label="tenant header value"><TextInput value={form.multi_tenant_header}
             placeholder="optional X-Scope-OrgID"
             onChange={(e) => set("multi_tenant_header", e.target.value)} /></Field>
+          <Field label="allowed private CIDRs"><TextInput value={form.allowed_cidrs}
+            placeholder="10.1.16.12/32"
+            onChange={(e) => set("allowed_cidrs", e.target.value)} /></Field>
         </div>
         {editing && <div style={{ display: "flex", gap: 18, marginTop: 10 }}>
           <Check checked={form.replace_credentials} onChange={(v) => {
@@ -1161,6 +1277,7 @@ const blankChannel = {
   content_type: "application/json", headers: "{}", body_template:
     '{"status": {{ status | json }}, "receiver": {{ receiver | json }}, "labels": {{ commonLabels | json }}, "annotations": {{ commonAnnotations | json }}, "alerts": {{ alerts | json }}}',
   timeout_s: 10, max_retries: 2, retry_backoff_s: 1, success_codes: "200,201,202,204",
+  allowed_cidrs: "",
   tls_verify: true, ca_pem: "", auth_type: "none", username: "", secret: "",
   secret_headers: "{}", hmac_secret: "", replace_credentials: true, clear_secrets: false,
   clear_custom_ca: false,
@@ -1171,6 +1288,7 @@ function channelForm(item) {
   return {
     ...blankChannel, ...item, headers: JSON.stringify(item.headers || {}, null, 2),
     success_codes: (item.success_codes || []).join(","), replace_credentials: false,
+    allowed_cidrs: (item.allowed_cidrs || []).join(", "),
     url: "", ca_pem: "", hmac_secret: "",
   };
 }
@@ -1221,6 +1339,7 @@ function AlertManagementPanel({ user }) {
       timeout_s: Number(channel.timeout_s), max_retries: Number(channel.max_retries),
       retry_backoff_s: Number(channel.retry_backoff_s),
       success_codes: channel.success_codes.split(",").map((v) => Number(v.trim())).filter(Boolean),
+      allowed_cidrs: channel.allowed_cidrs.split(",").map((item) => item.trim()).filter(Boolean),
       tls: { verify: channel.tls_verify, ca_pem: channel.ca_pem || null },
       clear_secrets: channel.clear_secrets, clear_custom_ca: channel.clear_custom_ca,
     };
@@ -1386,7 +1505,7 @@ function AlertManagementPanel({ user }) {
             : "https://hooks.example.net/alerts"}
           onChange={(e) => cset("url", e.target.value)} /></Field>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr .6fr .6fr .6fr 1fr", gap: 10, marginTop: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr .5fr .5fr .5fr .8fr 1.2fr", gap: 10, marginTop: 10 }}>
         <Field label="content type"><TextInput value={channel.content_type}
           onChange={(e) => cset("content_type", e.target.value)} /></Field>
         <Field label="timeout"><TextInput type="number" value={channel.timeout_s}
@@ -1397,6 +1516,9 @@ function AlertManagementPanel({ user }) {
           onChange={(e) => cset("retry_backoff_s", e.target.value)} /></Field>
         <Field label="success status codes"><TextInput value={channel.success_codes}
           onChange={(e) => cset("success_codes", e.target.value)} /></Field>
+        <Field label="allowed private CIDRs"><TextInput value={channel.allowed_cidrs}
+          placeholder="10.1.16.12/32"
+          onChange={(e) => cset("allowed_cidrs", e.target.value)} /></Field>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 10, marginTop: 10 }}>
         <Field label="authentication"><SelectInput value={channel.auth_type}
@@ -1491,8 +1613,8 @@ function AlertManagementPanel({ user }) {
           {`${window.location.origin}/api${alertConfig.webhook_path}`}
         </code>
         <div style={{ font: `400 10.5px/1.6 ${SANS}`, color: C.muted, marginTop: 10 }}>
-          Use a bearer token mounted through <code style={{ color: C.text }}>SREAGENT_ALERT_WEBHOOK_TOKEN_FILE</code>.
-          The token is never shown in this console. Status:{" "}
+          The bundled stack generates a bearer token once and mounts it into both
+          Alertmanager and the API. The token is never shown in this console. Status:{" "}
           <span style={{ color: alertConfig.webhook_enabled ? C.mint : C.gold }}>
             {alertConfig.webhook_enabled ? "configured" : "token not configured"}
           </span>.
@@ -1548,6 +1670,106 @@ function AlertManagementPanel({ user }) {
   </div>;
 }
 
+function SetupPanel({ openSection }) {
+  const [status, setStatus] = useState(null);
+  const [feedback, setFeedback] = useState("");
+  const [target, setTarget] = useState({
+    id: "prod-app-01", environment: "production", site: "dc1",
+    host: window.location.hostname || "sreagent.internal", tenant: "main",
+  });
+  const load = async () => {
+    try { setStatus(await apiFetch("/admin/setup")); }
+    catch (error) { setFeedback(error.message); }
+  };
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(load, 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const update = (key, value) => setTarget((current) => ({ ...current, [key]: value }));
+  const targetEnv = `TARGET_ID=${target.id}
+TARGET_ENVIRONMENT=${target.environment}
+TARGET_SITE=${target.site}
+SREAGENT_TENANT_ID=${target.tenant}
+SREAGENT_PROMETHEUS_REMOTE_WRITE_URL=http://${target.host}:9090/api/v1/write
+SREAGENT_LOKI_PUSH_URL=http://${target.host}:3100/loki/api/v1/push
+SREAGENT_OTLP_HTTP_ENDPOINT=http://${target.host}:4318`;
+  const copyTarget = async () => {
+    try {
+      await navigator.clipboard.writeText(targetEnv);
+      setFeedback("Target-runtime environment copied.");
+    } catch {
+      setFeedback("Clipboard access failed; select and copy the generated values.");
+    }
+  };
+  const steps = [
+    ["owner", "Owner account", "access", "Created by the first-run wizard"],
+    ["model_provider", "LLM provider", "model", "Custom /v1 URL, model, API key, and test"],
+    ["prometheus", "Prometheus", "connections", "Metrics and SLO query source"],
+    ["loki", "Loki", "connections", "Logs and pattern source"],
+    ["tempo", "Tempo", "connections", "Trace source"],
+    ["alertmanager", "Alertmanager", "connections", "Live alerts and silences"],
+    ["alert_webhook", "Alert ingestion", "alerting", "Bundled token and webhook path"],
+    ["notification_channel", "Notification channel", "alerting", "HTTP, Slack-compatible, or another webhook"],
+    ["alert_route", "Alert route", "alerting", "Matchers and channel routing"],
+  ];
+  const complete = steps.filter(([key]) => status?.steps?.[key]).length;
+
+  return <div style={{ display: "grid", gap: 10 }}>
+    <Panel title="Configuration checklist" ds="pg"
+      right={<span style={{ font: `500 10px ${MONO}`, color: complete === steps.length ? C.mint : C.gold }}>
+        {complete}/{steps.length} complete</span>}
+      note="The stack starts before optional integrations are configured. Complete these items in any order; saving settings never requires a container restart.">
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: 8 }}>
+        {steps.map(([key, title, section, detail]) => {
+          const done = status?.steps?.[key] === true;
+          return <button key={key} onClick={() => openSection(section)}
+            style={{ textAlign: "left", padding: 11, background: "#0A1018",
+              border: `1px solid ${done ? C.mint + "55" : C.line}`, borderRadius: 3,
+              color: C.text, cursor: "pointer" }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <span style={{ color: done ? C.mint : C.gold, font: `600 12px ${MONO}` }}>
+                {done ? "✓" : "○"}</span>
+              <span style={{ font: `500 11px ${MONO}` }}>{title}</span>
+            </div>
+            <div style={{ color: C.dim, font: `400 10px/1.5 ${SANS}`, margin: "5px 0 0 20px" }}>
+              {detail}</div>
+          </button>;
+        })}
+      </div>
+    </Panel>
+    <Feedback value={feedback} />
+    <Panel title="Target-runtime generator" ds="pg"
+      note="Run the collector bundle on each Docker host. Use private networking or an authenticated TLS ingress; never publish raw ingest ports to the internet.">
+      <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr 1.5fr .7fr", gap: 10 }}>
+        <Field label="target ID"><TextInput value={target.id}
+          onChange={(event) => update("id", event.target.value)} /></Field>
+        <Field label="environment"><TextInput value={target.environment}
+          onChange={(event) => update("environment", event.target.value)} /></Field>
+        <Field label="site"><TextInput value={target.site}
+          onChange={(event) => update("site", event.target.value)} /></Field>
+        <Field label="central private host/IP"><TextInput value={target.host}
+          onChange={(event) => update("host", event.target.value)} /></Field>
+        <Field label="tenant"><TextInput value={target.tenant}
+          onChange={(event) => update("tenant", event.target.value)} /></Field>
+      </div>
+      <TextArea readOnly value={targetEnv} style={{ minHeight: 160, marginTop: 11, color: C.mint }} />
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10 }}>
+        <code style={{ color: C.muted, font: `400 10px ${MONO}` }}>
+          cd deploy/target-runtime &amp;&amp; docker compose up -d
+          {" "}(or docker-compose up -d)
+        </code>
+        <Btn kind="primary" onClick={copyTarget} style={{ marginLeft: "auto" }}>Copy environment</Btn>
+      </div>
+      <div style={{ color: C.gold, font: `400 10.5px/1.55 ${SANS}`, marginTop: 10 }}>
+        Remote targets also require the central ingest ports to listen on a private interface.
+        Set <code style={{ color: C.text }}>OBSERVABILITY_BIND_ADDRESS</code> at deployment level;
+        network binding and firewall policy cannot safely be changed by a web application.
+      </div>
+    </Panel>
+  </div>;
+}
+
 function AccessPanel({ user }) {
   return <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
     <Panel title="Current principal" ds="pg">
@@ -1563,15 +1785,16 @@ function AccessPanel({ user }) {
       note="The server re-checks these permissions on every request; hiding a button is only a usability aid.">
       <pre style={{ font: `400 10px/1.8 ${MONO}`, color: C.mint, margin: 0 }}>{`viewer  → dashboards read · alerts read
 editor  → acknowledge · silence · incidents write
-admin   → connections · alert routes · identities
+admin   → connections · LLM · alert routes
 owner   → admin rights plus organisation ownership`}</pre>
     </Panel>
   </div>;
 }
 
 function Admin({ user }) {
-  const [section, setSection] = useState("connections");
+  const [section, setSection] = useState("setup");
   const tabs = [
+    ["setup", "Setup"],
     ["connections", "Connections"],
     ["alerting", "Alert management"],
     ["model", "LLM provider"],
@@ -1586,6 +1809,7 @@ function Admin({ user }) {
           color: section === id ? C.text : C.muted, borderRadius: 3, padding: "7px 12px",
           font: `500 10.5px ${MONO}`, cursor: "pointer" }}>{label}</button>)}
     </div>
+    {section === "setup" && <SetupPanel openSection={setSection} />}
     {section === "connections" && <ConnectionsPanel />}
     {section === "alerting" && <AlertManagementPanel user={user} />}
     {section === "model" && <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
@@ -1597,6 +1821,7 @@ function Admin({ user }) {
 /* --- shell ---------------------------------------------------------------- */
 export default function SREAgentConsole() {
   const [user, setUser] = useState(undefined);
+  const [needsBootstrap, setNeedsBootstrap] = useState(false);
   const [role, setRole] = useState("Admin");
   const [view, setView] = useState("command");
   const [svc, setSvc] = useState("checkout");
@@ -1605,10 +1830,17 @@ export default function SREAgentConsole() {
   const can = (needed) => ROLE_RANK[role] >= ROLE_RANK[needed];
 
   useEffect(() => {
-    apiFetch("/auth/me").then((current) => {
-      const resolvedRole = current.role[0].toUpperCase() + current.role.slice(1);
-      setUser({ ...current, role: resolvedRole, via: "session" });
-      setRole(resolvedRole);
+    apiFetch("/auth/bootstrap").then((bootstrap) => {
+      if (bootstrap.required) {
+        setNeedsBootstrap(true);
+        setUser(null);
+        return;
+      }
+      return apiFetch("/auth/me").then((current) => {
+        const resolvedRole = current.role[0].toUpperCase() + current.role.slice(1);
+        setUser({ ...current, role: resolvedRole, via: "session" });
+        setRole(resolvedRole);
+      }).catch(() => setUser(null));
     }).catch(() => setUser(null));
   }, []);
   useEffect(() => { if (view === "admin" && !can("Admin")) setView("command"); }, [role, view]);
@@ -1631,6 +1863,12 @@ export default function SREAgentConsole() {
   if (user === undefined) return <div style={{ height: 780, display: "grid", placeItems: "center",
     background: C.bg, color: C.dim, border: `1px solid ${C.line}`, borderRadius: 5,
     font: `400 11px ${MONO}` }}>checking session…</div>;
+  if (needsBootstrap) return <>{css}<FirstRunSetup onComplete={(current) => {
+    setNeedsBootstrap(false);
+    setUser(current);
+    setRole(current.role);
+    setView("admin");
+  }} /></>;
   if (!user) return <>{css}<Login onIn={(u) => { setUser(u); setRole(u.role); }} /></>;
 
   const NAV = [

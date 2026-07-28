@@ -1,6 +1,6 @@
 -- Managed connections and alert delivery control plane.
--- Existing installs apply this with the migration command documented in
--- docs/CONNECTIONS_AND_ALERTING.md; fresh installs run it automatically.
+-- The API's versioned migration runner applies this automatically for fresh
+-- and existing Postgres volumes.
 
 CREATE EXTENSION IF NOT EXISTS citext;
 

@@ -6,48 +6,66 @@ runtime. Each stage ends with a result you can verify.
 ## Hour 1 — start the control plane
 
 ```bash
-cp .env.example .env
-openssl rand -base64 32
-# Put the generated value in SREAGENT_SECRET_KEY in .env.
-make up
-make users
+git clone https://github.com/AliNoorian/sreagent.git
+cd sreagent
+docker compose up -d --build
+# Or, with the legacy standalone client:
+# docker-compose up -d --build
 ```
 
-Open `http://localhost:3000` and sign in with the bootstrap account. In
-**Admin → Connections**, add the telemetry services you already operate. For
-an internal address such as `http://10.1.16.12:9090`, add the narrowest
-possible network to `.env` first:
+No `.env` file is required. The first container start generates the encryption
+key and internal service tokens, applies every database migration, and creates
+the bundled Prometheus, Loki, Tempo, and Alertmanager connections.
 
-```env
-SREAGENT_OUTBOUND_ALLOW_CIDRS=10.1.16.12/32
-```
-
-Restart `api` and `monitor`, then use **Test** on each connection:
+Retrieve the one-time owner setup token:
 
 ```bash
-docker compose up -d --build api monitor
+docker compose logs bootstrap-secrets
+# Or: docker-compose logs bootstrap-secrets
 ```
 
+Open `http://localhost:3000`, enter the token, and create the owner account.
+The default Admin page is **Setup**, where each remaining item links directly
+to the correct dashboard panel.
+
+In **Admin → Connections**, test the bundled services or replace them with
+telemetry services you already operate. For an internal endpoint such as
+`http://10.1.16.12:9090`, enter `10.1.16.12/32` in that connection's
+**Allowed private CIDRs** field. No API restart is required.
+
+Configure the model in **Admin → LLM provider** with its `/v1` URL, model,
+API key, TLS policy, and any exact private CIDR. Save it, then choose
+**Test connection**. Configure custom HTTP alert destinations and matcher
+routes in **Admin → Alert management**.
+
 **Done when:** Prometheus, Loki, Tempo, Alertmanager, and any Grafana link you
-intend to use show the expected health result from inside the API container.
+intend to use show the expected health result, the model test succeeds, and
+**Admin → Setup** reports the intended checklist items complete.
 
 ## Day 1 — collect one real target
 
 On one Linux Docker host:
 
 ```bash
-cp deploy/target-runtime/.env.example deploy/target-runtime/.env
-# Set a stable TARGET_ID, environment, site, and central ingest endpoints.
-make target-config
-make target-up
+cd deploy/target-runtime
+docker compose up -d
+# Or: docker-compose up -d
 ```
 
 The bundle runs node_exporter and cAdvisor and uses Grafana Alloy for host,
 container, process, Docker, journald, and OTLP telemetry. Exporter ports remain
 inside the target telemetry network.
 
-Verify the collectors locally with `make target-logs`, then query the new
-`target_id` in Prometheus and Loki through their normal APIs.
+These defaults start the collectors and address the Docker host gateway. The
+central host must bind its ingest ports to a private/bridge interface with the
+deployment-level `OBSERVABILITY_BIND_ADDRESS` override or expose them through
+an authenticated TLS gateway before delivery can succeed. For a remote host,
+open **Admin → Setup → Target-runtime generator**, enter a stable target ID
+and the central private address, then save the copied values to
+`deploy/target-runtime/.env`.
+
+Verify the collectors with `docker compose logs -f alloy`, then query the new
+`target_id` in Prometheus and Loki.
 
 **Done when:** host/container metrics and one log stream from the target carry
 the expected `target_id`, `environment`, `site`, and `org` labels.
@@ -74,8 +92,9 @@ PromQL.
 
 ## Week 2 — shadow custom alert delivery
 
-Keep native Alertmanager paging routes in place. Add the authenticated
-SREAgent webhook as a second route by following
+Keep native Alertmanager paging routes in place. The bundled Alertmanager
+already sends a copy of each alert group to SREAgent with an automatically
+generated shared token. For an external Alertmanager, follow
 [Connections and alert management](CONNECTIONS_AND_ALERTING.md).
 
 In **Admin → Alert management**:

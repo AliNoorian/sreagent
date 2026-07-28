@@ -21,27 +21,40 @@ agent.
 
 Prerequisites:
 
-- Linux with Docker Engine and Docker Compose v2
+- Linux with Docker Engine 20.10 or newer and either the Docker Compose plugin
+  (`docker compose`) or the standalone compatibility client
+  (`docker-compose`)
 - outbound access to the central Prometheus remote-write, Loki push and
   OTLP/HTTP endpoints
 - a stable, unique `TARGET_ID`
 
-From the repository root:
+The bundle has safe local defaults, so it can be started directly:
 
 ```bash
-cp deploy/target-runtime/.env.example deploy/target-runtime/.env
-${EDITOR:-vi} deploy/target-runtime/.env
-docker compose \
-  --env-file deploy/target-runtime/.env \
-  -f deploy/target-runtime/docker-compose.yml \
-  config --quiet
-docker compose \
-  --env-file deploy/target-runtime/.env \
-  -f deploy/target-runtime/docker-compose.yml \
-  up -d
+cd deploy/target-runtime
+docker compose up -d
+# Or: docker-compose up -d
 ```
 
-Or use `make target-up`.
+This deliberately avoids the `--env-file` option, which is not available in
+some Docker/Compose installations. Compose automatically reads an optional
+`.env` from the current directory.
+
+The defaults identify the host as `local-docker-host` and address
+`host.docker.internal` on the central stack's standard ports. The central
+ports are loopback-only by default, so delivery starts only after they are
+bound to a private/bridge interface or published through an authenticated
+gateway. Before using a remote target in production, open the central
+dashboard at **Admin → Setup → Target-runtime generator**, enter the real
+target identity and central private address, copy the generated values into
+`deploy/target-runtime/.env`, and run the same `up -d` command again.
+
+You can also create the optional file from the repository root with:
+
+```bash
+make target-env
+make target-up
+```
 
 The bundled central stack already enables Prometheus's remote-write receiver,
 Loki's push API, and the OTel Collector on ports 9090, 3100 and 4318. Its
@@ -78,10 +91,9 @@ On the target:
 
 ```bash
 curl -fsS http://127.0.0.1:12345/-/ready
-docker compose \
-  --env-file deploy/target-runtime/.env \
-  -f deploy/target-runtime/docker-compose.yml \
-  ps
+cd deploy/target-runtime
+docker compose ps
+# Or: docker-compose ps
 ```
 
 In central Prometheus:

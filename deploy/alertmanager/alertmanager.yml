@@ -27,11 +27,22 @@ inhibit_rules:
     equal: [service, slo]
 
 receivers:
-  # Safe defaults: the demo starts without fake Slack/PagerDuty credentials.
-  # Configure the native integrations you use, then add the optional
-  # sreagent-control-plane webhook from sreagent-webhook.example.yml. Keeping
-  # native receivers here means paging continues during a SREAgent outage.
+  # Every starter route also records alerts in SREAgent. The bearer token is
+  # generated once by bootstrap-secrets and read from a mounted file; it never
+  # appears in this configuration or the browser. Add native PagerDuty, Slack,
+  # email, or other receivers alongside these webhooks so paging remains
+  # independent of SREAgent availability.
   - name: default
+    webhook_configs: &sreagent_webhooks
+      - url: http://api:8080/v1/integrations/alertmanager/main
+        send_resolved: true
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /run/secrets/sreagent-bootstrap/value
   - name: pagerduty-critical
+    webhook_configs: *sreagent_webhooks
   - name: pagerduty-standard
+    webhook_configs: *sreagent_webhooks
   - name: tickets
+    webhook_configs: *sreagent_webhooks

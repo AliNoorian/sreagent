@@ -27,22 +27,24 @@ SREAgent accepts any provider that implements:
 - `GET /v1/models`, used by the connection check
 - bearer authentication through `Authorization: Bearer <key>`
 
-Set the provider in `.env`:
+Sign in as an owner or administrator and open **Admin → LLM provider**. Enter:
 
-```bash
-LLM_PROVIDER=openai_compatible
-LLM_BASE_URL=https://llm.example.com/v1
-LLM_MODEL=Qwen/Qwen2.5-32B-Instruct
-LLM_API_KEY=replace-with-your-provider-key
+| Field | Example |
+|---|---|
+| Provider | OpenAI-compatible |
+| Base URL | `https://llm.example.com/v1` |
+| Model | `Qwen/Qwen2.5-32B-Instruct` |
+| API key | Provider credential |
+| Request/connect timeout | `120` / `10` seconds |
+| Retries/backoff | `2` / `0.5` seconds |
+| Maximum output tokens | `4096` |
+| Temperature | `0.1` |
+| Verify TLS | Enabled |
 
-LLM_REQUEST_TIMEOUT_S=120
-LLM_CONNECT_TIMEOUT_S=10
-LLM_MAX_RETRIES=2
-LLM_RETRY_BACKOFF_S=0.5
-LLM_MAX_OUTPUT_TOKENS=4096
-LLM_TEMPERATURE=0.1
-LLM_VERIFY_TLS=true
-```
+Choose **Save**, then **Test connection**. Changes are loaded by the copilot
+without a container restart. If the model server uses a private address, add
+only its exact network (for example `10.1.16.12/32`) in **Allowed private
+CIDRs**.
 
 `LLM_BASE_URL` is always normalized to a `/v1` base. These all resolve to
 `https://llm.example.com/v1`:
@@ -65,65 +67,40 @@ errors. Error messages are sanitized before they reach logs or the UI.
 
 ### Keep the key out of the repository
 
-`.env` is gitignored and is acceptable for a local deployment. For production,
-mount the key as a Docker/Kubernetes secret and configure its path:
+The dashboard sends the key only to the API over the authenticated admin
+session. The API encrypts it before storing it in Postgres; the browser later
+receives only `api_key_configured: true`, never the key or any prefix of it.
+The copilot obtains the decrypted value through an internal token-protected
+endpoint on the Compose network.
 
-```bash
-LLM_API_KEY=
-LLM_API_KEY_FILE=/run/secrets/sreagent_llm_api_key
-```
+For production, provide the SREAgent encryption key from a secret manager
+through `SREAGENT_SECRET_KEY_FILE`, terminate HTTPS before the web console, and
+set `SREAGENT_COOKIE_SECURE=true`. Do not commit provider keys or encryption
+keys.
 
-Set only one key source. SREAgent reads the file at startup, strips its final
-newline, and never returns any part of the credential from health or status
-endpoints. Do not use the provider API key as `COPILOT_ADMIN_TOKEN`; they have
-different purposes.
-
-For Docker Compose, mount that path with an override kept outside the
-repository:
-
-```yaml
-services:
-  copilot:
-    secrets: [sreagent_llm_api_key]
-
-secrets:
-  sreagent_llm_api_key:
-    file: /secure/path/sreagent-llm-api-key
-```
-
-Kubernetes should mount the equivalent `Secret` as a read-only file. Do not
-commit the secret manifest with a plaintext value.
+Existing deployments may still import `LLM_*` environment variables once when
+no dashboard-managed provider exists. That path is for migration and
+automation; the dashboard is the normal configuration surface.
 
 ### Validate before an incident
 
-Run the check from the same container and network path the copilot uses:
-
-```bash
-make llm-check
-```
-
-It verifies authentication with `GET /v1/models`, confirms whether
-`LLM_MODEL` appears in the response, and prints only redacted configuration.
-Exit code `2` means the provider is reachable but the selected model was not
-listed.
+Use **Test connection** in **Admin → LLM provider**. The API asks the copilot
+to test the already-saved provider, so the browser cannot submit an arbitrary
+URL or use the endpoint as an SSRF proxy. The check runs from the same
+container and network path used during an investigation, verifies
+authentication with `GET /v1/models`, and reports only redacted status.
 
 The runtime endpoints are:
 
 ```text
-GET  /healthz          process health
-GET  /readyz           configuration readiness, with a redacted model summary
-GET  /v1/llm/status    redacted provider configuration for the admin console
-POST /v1/llm/test      live provider check; requires COPILOT_ADMIN_TOKEN
+GET  /healthz                    process health
+GET  /readyz                     process readiness and redacted model state
+GET  /v1/admin/llm               dashboard-managed provider status
+PUT  /v1/admin/llm               save provider settings and encrypted key
+POST /v1/admin/llm/test          test the saved provider
 ```
 
-The live test accepts no URL or API key in its body, which prevents it from
-becoming an SSRF proxy. Use a separate administration token:
-
-```bash
-curl -fsS -X POST \
-  -H "Authorization: Bearer $COPILOT_ADMIN_TOKEN" \
-  http://127.0.0.1:8081/v1/llm/test
-```
+The live test accepts no URL or API key in its body.
 
 ## Run a local provider
 
@@ -145,13 +122,14 @@ services:
     command: --model BAAI/bge-large-en-v1.5 --port 8000
 ```
 
-Then in `.env`:
+Then configure **Admin → LLM provider** with:
 
-```bash
-LLM_PROVIDER=openai_compatible
-LLM_BASE_URL=http://vllm:8000/v1
-LLM_MODEL=Qwen/Qwen2.5-32B-Instruct
-LLM_API_KEY=not-needed-for-this-local-server
+```text
+Provider:              OpenAI-compatible
+Base URL:              http://vllm:8000/v1
+Model:                 Qwen/Qwen2.5-32B-Instruct
+API key:               value expected by the local server
+Allowed private CIDR:  the exact network used by the model container
 ```
 
 Anything speaking the OpenAI chat-completions shape works with no code change:
@@ -159,32 +137,28 @@ vLLM, SGLang, TGI, llama.cpp, Ollama, LM Studio, NVIDIA NIM, OpenRouter.
 Anthropic has a separate adapter in `services/copilot/app/llm.py`; adding
 another provider is one class and one registry entry.
 
-For an internal endpoint using a private CA, mount the CA bundle and use the
-standard `SSL_CERT_FILE` environment variable. Keep `LLM_VERIFY_TLS=true`.
-Disabling certificate verification is intended only for isolated development.
+For an internal endpoint using a private CA, configure trust at the container
+or ingress boundary and keep **Verify TLS** enabled. Disabling certificate
+verification is intended only for isolated development.
 
-## Why local is the default
+## Why you may prefer a local model
 
 Incident telemetry is the most sensitive data most companies have that isn't
 customer PII: internal hostnames, dependency topology, exact failure modes,
 and — despite everyone's best efforts — credentials in log lines. The default
-posture is that none of it crosses your network boundary. Point `LLM_BASE_URL`
-at a hosted API if that's your call, but it should be a decision, not the
-path of least resistance.
+posture should be to decide deliberately whether that evidence may cross your
+network boundary. Point the dashboard at a hosted provider only after applying
+your own log-scrubbing and data-governance policy. SREAgent does not currently
+include a general-purpose PII scrubber.
 
-`COPILOT_REDACT_PII=true` runs a scrubber over tool results before they reach
-the model regardless of where it runs. It catches emails, card-shaped numbers,
-bearer tokens and AWS keys. It is a safety net, not a control.
+## Current investigation limits
 
-## Cost control
-
-- `COPILOT_MAX_ROWS_PER_TOOL` (default 200) caps every tool result. A model
-  cannot pull a log stream into context, no matter how it phrases the call.
-- `LLM_MAX_TOOL_STEPS` (default 12) bounds any single investigation.
-- `COPILOT_DAILY_TOKEN_BUDGET` is enforced per-org; exceeded, the copilot
-  disables itself and the console says so plainly.
-- Every run is recorded in `copilot_runs` with tokens and latency. Cost per
-  investigation is a query, not a surprise on a bill.
+`COPILOT_MAX_ROWS_PER_TOOL` (default `200`) caps implemented tool results. The
+standalone investigation loop also has code-level defaults of 12 tool steps
+and 180 seconds. The authenticated investigation API, persistence context,
+streaming dashboard integration, and organization-level token budget are not
+wired yet, so provider setup and connection testing should not be mistaken for
+a complete live incident-copilot workflow.
 
 ## Improving it
 

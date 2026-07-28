@@ -30,6 +30,7 @@ def _public(row) -> ConnectionPublic:
         timeout_s=float(settings.get("timeout_s", 10)),
         headers=dict(settings.get("headers") or {}),
         multi_tenant_header=settings.get("multi_tenant_header"),
+        allowed_cidrs=list(settings.get("allowed_cidrs") or []),
         tls_verify=bool(settings.get("tls_verify", True)),
         custom_ca_configured=bool(settings.get("ca_pem")),
         auth_type=auth_type,

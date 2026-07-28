@@ -15,15 +15,10 @@ you know whether the problem is the workload or only its telemetry collector.
 On the target host:
 
 ```bash
-cd /path/to/sreagent
-docker compose \
-  --env-file deploy/target-runtime/.env \
-  -f deploy/target-runtime/docker-compose.yml \
-  ps
-docker compose \
-  --env-file deploy/target-runtime/.env \
-  -f deploy/target-runtime/docker-compose.yml \
-  logs --since=15m alloy node-exporter cadvisor
+cd /path/to/sreagent/deploy/target-runtime
+docker compose ps
+docker compose logs --since=15m alloy node-exporter cadvisor
+# Use docker-compose instead when the legacy standalone client is installed.
 curl -fsS http://127.0.0.1:12345/-/ready
 ```
 

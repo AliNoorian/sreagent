@@ -26,17 +26,35 @@ one line instead of a support thread.
 
 ## Sign-in methods
 
-- **Password.** argon2id, 12-character minimum, constant-time on missing users.
-- **OIDC.** Okta, Keycloak, Entra ID, Auth0, Google Workspace. PKCE always.
-- **GitHub OAuth**, because it's what half of infra teams actually use.
-- **SAML** and **LDAP** for the environments that require them.
-- **Service accounts** with scoped tokens for CI, Terraform and scripts.
-- **Anonymous read-only**, off by default, for wall displays.
+- **Password is active.** It uses argon2id, a 12-character minimum, and
+  constant-time handling for missing users.
+- **OIDC is an incomplete integration.** The callback, PKCE, and group-sync
+  runtime exist, but provider provisioning, encryption-key wiring, and
+  lifecycle management are not exposed in the dashboard yet.
+- **GitHub OAuth, SAML, LDAP, service-account issuance, MFA
+  enrollment/recovery, and anonymous access management are pre-alpha
+  extension points**, not finished sign-in methods.
+
+## First owner
+
+A fresh Compose deployment does not ship a default password. It generates a
+one-time setup token in a dedicated Docker volume:
+
+```bash
+docker compose logs bootstrap-secrets
+# Or: docker-compose logs bootstrap-secrets
+```
+
+Enter that token in the browser's first-run page and create a password of at
+least 12 characters. The server serializes the claim with a database advisory
+lock, creates the owner, and makes the token unusable once any user exists.
+For non-interactive provisioning, an explicitly managed
+`SREAGENT_ADMIN_PASSWORD` remains available as a deployment override.
 
 ## Group mapping is the part that matters
 
 Getting SSO login right is easy. Getting *offboarding* right is what counts.
-SREAgent re-applies group mappings on **every** sign-in:
+The OIDC runtime is designed to re-apply group mappings on **every** sign-in:
 
 ```json
 [{"group": "sre-*",  "org": "main", "role": "admin",  "team": "sre"},
@@ -47,6 +65,8 @@ SREAgent re-applies group mappings on **every** sign-in:
 First match sets the role; every match contributes a team. Teams the IdP no
 longer asserts are removed, and with `revoke_sessions_on_sync` (the default)
 existing sessions are cut immediately rather than aging out over 12 hours.
+This behavior becomes operational only after the missing provider-management
+and secret-lifecycle path is completed.
 
 ## Tenancy is enforced in the query, not the UI
 

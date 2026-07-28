@@ -1,22 +1,109 @@
-name: sreagent
-
 x-py: &py
   restart: unless-stopped
-  env_file: [.env]
   depends_on:
     postgres: {condition: service_healthy}
-
+    bootstrap-secrets: {condition: service_healthy}
+  environment: &api-environment
+    POSTGRES_DSN: "${POSTGRES_DSN:-postgresql://sreagent:sreagent@postgres:5432/sreagent}"
+    SREAGENT_ENV: "${SREAGENT_ENV:-dev}"
+    SREAGENT_BASE_URL: "${SREAGENT_BASE_URL:-http://localhost:3000}"
+    SREAGENT_COOKIE_SECURE: "${SREAGENT_COOKIE_SECURE:-false}"
+    SREAGENT_SECRET_KEY: "${SREAGENT_SECRET_KEY:-}"
+    SREAGENT_SECRET_KEY_FILE: "${SREAGENT_SECRET_KEY_FILE:-/run/secrets/sreagent-secret-key/value}"
+    SREAGENT_SETUP_TOKEN: "${SREAGENT_SETUP_TOKEN:-}"
+    SREAGENT_SETUP_TOKEN_FILE: "${SREAGENT_SETUP_TOKEN_FILE:-/run/secrets/sreagent-setup-token/value}"
+    SREAGENT_INTERNAL_TOKEN: "${SREAGENT_INTERNAL_TOKEN:-}"
+    SREAGENT_INTERNAL_TOKEN_FILE: "${SREAGENT_INTERNAL_TOKEN_FILE:-/run/secrets/sreagent-internal-token/value}"
+    SREAGENT_ALERT_WEBHOOK_TOKEN: "${SREAGENT_ALERT_WEBHOOK_TOKEN:-}"
+    SREAGENT_ALERT_WEBHOOK_TOKEN_FILE: "${SREAGENT_ALERT_WEBHOOK_TOKEN_FILE:-/run/secrets/sreagent-alert-token/value}"
+    SREAGENT_ALERT_WEBHOOK_ORG: "${SREAGENT_ALERT_WEBHOOK_ORG:-main}"
+    SREAGENT_ADMIN_LOGIN: "${SREAGENT_ADMIN_LOGIN:-admin}"
+    SREAGENT_ADMIN_PASSWORD: "${SREAGENT_ADMIN_PASSWORD:-}"
+    SREAGENT_ADMIN_PASSWORD_FILE: "${SREAGENT_ADMIN_PASSWORD_FILE:-}"
+    SREAGENT_OUTBOUND_ALLOW_HOSTS: "${SREAGENT_OUTBOUND_ALLOW_HOSTS:-prometheus,loki,tempo,alertmanager,clickhouse,grafana,copilot,ollama,vllm}"
+    SREAGENT_OUTBOUND_ALLOW_CIDRS: "${SREAGENT_OUTBOUND_ALLOW_CIDRS:-}"
+    SREAGENT_CONNECTION_HEALTH_INTERVAL_S: "${SREAGENT_CONNECTION_HEALTH_INTERVAL_S:-60}"
+    SREAGENT_DELIVERY_POLL_INTERVAL_S: "${SREAGENT_DELIVERY_POLL_INTERVAL_S:-1}"
+    SREAGENT_COPILOT_URL: "${SREAGENT_COPILOT_URL:-http://copilot:8081}"
+    SREAGENT_MIGRATIONS_DIR: "${SREAGENT_MIGRATIONS_DIR:-/migrations}"
+    CLICKHOUSE_URL: "${CLICKHOUSE_URL:-http://clickhouse:8123}"
+    CLICKHOUSE_USER: "${CLICKHOUSE_USER:-sreagent}"
+    CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:-sreagent}"
+    PROMETHEUS_URL: "${PROMETHEUS_URL:-http://prometheus:9090}"
+    LOKI_URL: "${LOKI_URL:-http://loki:3100}"
+    TEMPO_URL: "${TEMPO_URL:-http://tempo:3200}"
+    ALERTMANAGER_URL: "${ALERTMANAGER_URL:-http://alertmanager:9093}"
+    GRAFANA_URL: "${GRAFANA_URL:-}"
+    SREAGENT_ENABLE_RAW_CLICKHOUSE_QUERY: "${SREAGENT_ENABLE_RAW_CLICKHOUSE_QUERY:-false}"
+    SREAGENT_RAW_CLICKHOUSE_ORG: "${SREAGENT_RAW_CLICKHOUSE_ORG:-main}"
+    LLM_PROVIDER: "${LLM_PROVIDER:-}"
+    LLM_BASE_URL: "${LLM_BASE_URL:-}"
+    LLM_MODEL: "${LLM_MODEL:-}"
+    LLM_API_KEY: "${LLM_API_KEY:-}"
+    LLM_API_KEY_FILE: "${LLM_API_KEY_FILE:-}"
+    LLM_REQUEST_TIMEOUT_S: "${LLM_REQUEST_TIMEOUT_S:-120}"
+    LLM_CONNECT_TIMEOUT_S: "${LLM_CONNECT_TIMEOUT_S:-10}"
+    LLM_MAX_RETRIES: "${LLM_MAX_RETRIES:-2}"
+    LLM_RETRY_BACKOFF_S: "${LLM_RETRY_BACKOFF_S:-0.5}"
+    LLM_MAX_OUTPUT_TOKENS: "${LLM_MAX_OUTPUT_TOKENS:-4096}"
+    LLM_VERIFY_TLS: "${LLM_VERIFY_TLS:-true}"
+    LLM_TEMPERATURE: "${LLM_TEMPERATURE:-0.1}"
+    AUTH_SESSION_TTL_HOURS: "${AUTH_SESSION_TTL_HOURS:-12}"
+    AUTH_SESSION_IDLE_HOURS: "${AUTH_SESSION_IDLE_HOURS:-2}"
 services:
   # === control plane =========================================================
+  bootstrap-secrets:
+    image: alpine:3.21
+    restart: unless-stopped
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        make_secret() {
+          target="$$1"
+          if [ ! -s "$$target" ]; then
+            umask 077
+            head -c 48 /dev/urandom | base64 | tr -d '\n' > "$$target.tmp"
+            mv "$$target.tmp" "$$target"
+          fi
+          chmod 0444 "$$target"
+        }
+        make_secret /secrets/secret-key/value
+        make_secret /secrets/setup-token/value
+        make_secret /secrets/internal-token/value
+        make_secret /secrets/alert-token/value
+        echo
+        echo "SREAgent first-run setup token:"
+        sed 's/^/  /' /secrets/setup-token/value
+        echo
+        echo "Open http://localhost:3000 and enter this token in the setup wizard."
+        exec tail -f /dev/null
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test -s /secrets/secret-key/value
+          && test -s /secrets/setup-token/value
+          && test -s /secrets/internal-token/value
+          && test -s /secrets/alert-token/value
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    volumes:
+      - bootstrap-secret-key:/secrets/secret-key
+      - bootstrap-setup-token:/secrets/setup-token
+      - bootstrap-internal-token:/secrets/internal-token
+      - bootstrap-alert-token:/secrets/alert-token
+
   postgres:
     image: pgvector/pgvector:pg16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: sreagent
       POSTGRES_USER: sreagent
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sreagent}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-sreagent}"
     volumes:
       - pg-data:/var/lib/postgresql/data
-      - ./deploy/postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sreagent"]
       interval: 5s
@@ -27,6 +114,7 @@ services:
   # Prometheus and Loki instead and delete these three services.
   prometheus:
     image: prom/prometheus:v2.55.0
+    restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=30d
@@ -40,10 +128,11 @@ services:
     ports:
       - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:9090:9090"
     depends_on:
-      rules-init: {condition: service_completed_successfully}
+      rules-init: {condition: service_healthy}
 
   loki:
     image: grafana/loki:3.2.0
+    restart: unless-stopped
     command: -config.file=/etc/loki/config.yaml
     volumes:
       - ./deploy/loki/config.yaml:/etc/loki/config.yaml:ro
@@ -53,6 +142,7 @@ services:
 
   tempo:
     image: grafana/tempo:2.6.0
+    restart: unless-stopped
     command: -config.file=/etc/tempo/config.yaml
     volumes:
       - ./deploy/tempo/config.yaml:/etc/tempo/config.yaml:ro
@@ -62,10 +152,16 @@ services:
 
   alertmanager:
     image: prom/alertmanager:v0.27.0
+    restart: unless-stopped
     volumes:
       - ./deploy/alertmanager:/etc/alertmanager:ro
       - ./secrets:/run/secrets/sreagent:ro
-    ports: ["9093:9093"]
+      - bootstrap-alert-token:/run/secrets/sreagent-bootstrap:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:9093:9093"
+    depends_on:
+      bootstrap-secrets: {condition: service_healthy}
 
   # Optional. ClickHouse is only needed for high-cardinality analytics that
   # Prometheus cannot hold — per-customer or per-order breakdowns. Skip it and
@@ -73,10 +169,11 @@ services:
   clickhouse:
     profiles: ["analytics"]
     image: clickhouse/clickhouse-server:24.8-alpine
+    restart: unless-stopped
     environment:
       CLICKHOUSE_DB: sreagent
       CLICKHOUSE_USER: sreagent
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-sreagent}
+      CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:-sreagent}"
     volumes:
       - ch-data:/var/lib/clickhouse
       - ./deploy/clickhouse:/docker-entrypoint-initdb.d:ro
@@ -84,6 +181,7 @@ services:
   # === ingest ================================================================
   otelcol:
     image: otel/opentelemetry-collector-contrib:0.111.0
+    restart: unless-stopped
     command: ["--config=/etc/otel/config.yaml"]
     volumes: ["./deploy/otel/config.yaml:/etc/otel/config.yaml:ro"]
     ports:
@@ -94,36 +192,60 @@ services:
   # === sreagent ==============================================================
   api:
     <<: *py
-    build: ./services/api
-    ports: ["8080:8080"]
-    environment:
-      SREAGENT_SECRET_KEY: ${SREAGENT_SECRET_KEY:-}
-      SREAGENT_SECRET_KEY_FILE: ${SREAGENT_SECRET_KEY_FILE:-}
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    ports:
+      - "${SREAGENT_API_BIND_ADDRESS:-127.0.0.1}:8080:8080"
     volumes:
+      - bootstrap-secret-key:/run/secrets/sreagent-secret-key:ro
+      - bootstrap-setup-token:/run/secrets/sreagent-setup-token:ro
+      - bootstrap-internal-token:/run/secrets/sreagent-internal-token:ro
+      - bootstrap-alert-token:/run/secrets/sreagent-alert-token:ro
       - ./catalog:/catalog:ro
       - ./dashboards:/dashboards:ro
-      - ./secrets:/run/secrets/sreagent:ro
 
   monitor:
     <<: *py
-    build: ./services/api
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
     command: ["python", "-m", "app.monitor"]
     environment:
-      SREAGENT_SECRET_KEY: ${SREAGENT_SECRET_KEY:-}
-      SREAGENT_SECRET_KEY_FILE: ${SREAGENT_SECRET_KEY_FILE:-}
+      POSTGRES_DSN: "${POSTGRES_DSN:-postgresql://sreagent:sreagent@postgres:5432/sreagent}"
+      SREAGENT_ENV: "${SREAGENT_ENV:-dev}"
+      SREAGENT_SECRET_KEY: "${SREAGENT_SECRET_KEY:-}"
+      SREAGENT_SECRET_KEY_FILE: "${SREAGENT_SECRET_KEY_FILE:-/run/secrets/sreagent-secret-key/value}"
+      SREAGENT_OUTBOUND_ALLOW_HOSTS: "${SREAGENT_OUTBOUND_ALLOW_HOSTS:-prometheus,loki,tempo,alertmanager,clickhouse,grafana,copilot,ollama,vllm}"
+      SREAGENT_OUTBOUND_ALLOW_CIDRS: "${SREAGENT_OUTBOUND_ALLOW_CIDRS:-}"
+      SREAGENT_CONNECTION_HEALTH_INTERVAL_S: "${SREAGENT_CONNECTION_HEALTH_INTERVAL_S:-60}"
+      SREAGENT_DELIVERY_POLL_INTERVAL_S: "${SREAGENT_DELIVERY_POLL_INTERVAL_S:-1}"
     volumes:
-      - ./secrets:/run/secrets/sreagent:ro
+      - bootstrap-secret-key:/run/secrets/sreagent-secret-key:ro
+    depends_on:
+      api: {condition: service_healthy}
 
   rules-init:
     image: busybox:1.36.1
     user: "0:0"
-    restart: "no"
-    command: ["sh", "-c", "chown -R 10001:10001 /rules && chmod 0775 /rules"]
+    restart: unless-stopped
+    command:
+      - sh
+      - -ec
+      - >-
+        chown -R 10001:10001 /rules
+        && chmod 0775 /rules
+        && touch /rules/.ready
+        && exec tail -f /dev/null
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /rules/.ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
     volumes: ["generated-rules:/rules"]
 
   ruler:
     restart: unless-stopped
-    env_file: [.env]
     build: ./services/ruler
     command: ["python", "-m", "ruler", "--reconcile-prometheus", "--interval", "30"]
     environment:
@@ -135,13 +257,35 @@ services:
       - generated-rules:/rules
     depends_on:
       prometheus: {condition: service_started}
-      rules-init: {condition: service_completed_successfully}
+      rules-init: {condition: service_healthy}
 
   copilot:
-    <<: *py
+    restart: unless-stopped
     build: ./services/copilot
     ports: ["127.0.0.1:8081:8081"]
-    volumes: ["./runbooks:/runbooks:ro"]
+    environment:
+      SREAGENT_API_INTERNAL_URL: "${SREAGENT_API_INTERNAL_URL:-http://api:8080/v1/internal/llm/config}"
+      SREAGENT_INTERNAL_TOKEN: "${SREAGENT_INTERNAL_TOKEN:-}"
+      SREAGENT_INTERNAL_TOKEN_FILE: "${SREAGENT_INTERNAL_TOKEN_FILE:-/run/secrets/sreagent-internal-token/value}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-}"
+      LLM_BASE_URL: "${LLM_BASE_URL:-}"
+      LLM_MODEL: "${LLM_MODEL:-}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_API_KEY_FILE: "${LLM_API_KEY_FILE:-}"
+      LLM_REQUEST_TIMEOUT_S: "${LLM_REQUEST_TIMEOUT_S:-120}"
+      LLM_CONNECT_TIMEOUT_S: "${LLM_CONNECT_TIMEOUT_S:-10}"
+      LLM_MAX_RETRIES: "${LLM_MAX_RETRIES:-2}"
+      LLM_RETRY_BACKOFF_S: "${LLM_RETRY_BACKOFF_S:-0.5}"
+      LLM_MAX_OUTPUT_TOKENS: "${LLM_MAX_OUTPUT_TOKENS:-4096}"
+      LLM_VERIFY_TLS: "${LLM_VERIFY_TLS:-true}"
+      LLM_TEMPERATURE: "${LLM_TEMPERATURE:-0.1}"
+      COPILOT_READ_ONLY: "${COPILOT_READ_ONLY:-true}"
+      COPILOT_MAX_ROWS_PER_TOOL: "${COPILOT_MAX_ROWS_PER_TOOL:-200}"
+    volumes:
+      - ./runbooks:/runbooks:ro
+      - bootstrap-internal-token:/run/secrets/sreagent-internal-token:ro
+    depends_on:
+      api: {condition: service_healthy}
     healthcheck:
       test:
         - CMD
@@ -154,23 +298,20 @@ services:
 
   web:
     build: ./web
-    environment:
-      SREAGENT_API: http://api:8080
-    ports: ["3000:3000"]
+    restart: unless-stopped
+    ports:
+      - "${SREAGENT_WEB_BIND_ADDRESS:-0.0.0.0}:3000:3000"
     depends_on: [api, copilot]
 
-  faultbox:
-    profiles: ["demo"]
-    build: ./demo/faultbox
-    environment:
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otelcol:4317
-      OTEL_SERVICE_NAME: checkout
-    ports: ["8090:8090"]
-
 volumes:
+  bootstrap-secret-key: {}
+  bootstrap-setup-token: {}
+  bootstrap-internal-token: {}
+  bootstrap-alert-token: {}
   pg-data: {}
   prom-data: {}
   loki-data: {}
   tempo-data: {}
+  alertmanager-data: {}
   ch-data: {}
   generated-rules: {}
