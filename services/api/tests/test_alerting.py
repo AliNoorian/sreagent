@@ -26,6 +26,16 @@ class TemplateAndRouteTests(unittest.TestCase):
             {"status": "firing", "labels": {"service": "checkout"}},
         )
 
+    def test_template_rejects_unrecognized_expression_syntax(self):
+        with self.assertRaisesRegex(ValueError, "unresolved expression"):
+            render_template('{"value": "{{ 1 + 1 }}"}', {})
+
+    def test_payload_braces_are_rendered_as_data(self):
+        self.assertEqual(
+            render_template("{{ message | text }}", {"message": "{{ not evaluated }}"}),
+            "{{ not evaluated }}",
+        )
+
     def test_channel_rejects_unknown_template_roots(self):
         with self.assertRaises(ValidationError):
             ChannelInput.model_validate(

@@ -34,6 +34,13 @@ def _resolve(payload: dict, path: str):
 def render_template(template: str, payload: dict) -> str:
     """Render a deliberately tiny, non-executable template language."""
 
+    # Validate the template source rather than the rendered JSON. Closing JSON
+    # object braces can legitimately appear as ``}}`` after substitution, and
+    # payload values containing braces are data, never template expressions.
+    unresolved = _TOKEN.sub("", template)
+    if "{{" in unresolved:
+        raise ValueError("Template contains an unresolved expression.")
+
     def replacement(match: re.Match[str]) -> str:
         value = _resolve(payload, match.group(1))
         mode = match.group(2) or "text"
@@ -59,10 +66,7 @@ def render_template(template: str, payload: dict) -> str:
     if size > _MAX_BODY:
         raise ValueError("Rendered notification body exceeds 2 MiB.")
     parts.append(tail)
-    rendered = "".join(parts)
-    if "{{" in rendered or "}}" in rendered:
-        raise ValueError("Template contains an unresolved expression.")
-    return rendered
+    return "".join(parts)
 
 
 def route_matches(matchers: list[dict], labels: dict[str, str]) -> bool:

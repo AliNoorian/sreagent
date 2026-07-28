@@ -127,13 +127,14 @@ class PrometheusTenancyTests(unittest.IsolatedAsyncioTestCase):
         try:
             scoped = datasource.enforce(
                 'sum(rate(http_requests_total{org="other",job="api"}[5m])) '
-                "/ sum(rate(http_requests_total[5m]))",
+                "/ sum(rate(http_requests_total[5m] offset 1h))",
                 Tenancy("org", "main"),
             )
         finally:
             await datasource.aclose()
         self.assertNotIn('org="other"', scoped)
         self.assertEqual(scoped.count('org="main"'), 2)
+        self.assertIn("offset 1h", scoped)
 
     async def test_loki_ignores_braces_inside_filters_and_replaces_tenant(self):
         datasource = LokiDatasource(
