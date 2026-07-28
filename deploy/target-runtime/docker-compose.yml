@@ -17,7 +17,7 @@ services:
       - --path.sysfs=/host/sys
       - --path.rootfs=/host/root
       - --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
-      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/credentials/.+|var/lib/docker/.+|var/lib/containers/storage/.+)($|/)
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/credentials/.+|var/lib/docker/.+|var/lib/containers/storage/.+)($$|/)
       - --web.listen-address=:9100
     pid: host
     volumes:
