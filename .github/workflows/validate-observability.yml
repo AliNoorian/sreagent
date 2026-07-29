@@ -169,13 +169,13 @@ jobs:
             http://127.0.0.1:8080/v1/fleet/heartbeat >/dev/null
           curl -fsS -b /tmp/sreagent-cookies \
             http://127.0.0.1:8080/v1/fleet/snapshot \
-            | python -c 'import json,sys; data=json.load(sys.stdin); assert data["summary"]["healthy_servers"] == 1; assert data["summary"]["healthy_agents"] == 1'
+            | python -c 'import json,sys; data=json.load(sys.stdin); assert data["summary"]["healthy_servers"] == 1, data; assert data["summary"]["healthy_agents"] == 1, data'
           curl -fsS -b /tmp/sreagent-cookies --get \
             --data-urlencode "from=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)" \
-            --data-urlencode "to=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --data-urlencode "to=$(date -u -d '1 minute' +%Y-%m-%dT%H:%M:%SZ)" \
             --data-urlencode "max_points=120" \
             http://127.0.0.1:8080/v1/fleet/history \
-            | python -c 'import json,sys; data=json.load(sys.stdin); kinds={item["entity_type"] for item in data["series"]}; assert kinds == {"server","agent"}; assert all(item["points"] for item in data["series"])'
+            | python -c 'import json,sys; data=json.load(sys.stdin); kinds={item["entity_type"] for item in data["series"]}; assert kinds == {"server","agent"}, data; assert all(item["points"] for item in data["series"]), data'
           docker compose ps
 
       - name: Clean up startup smoke test
