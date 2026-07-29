@@ -232,7 +232,7 @@ jobs:
           test "$(
             docker exec sreagent-postgres \
               psql -At -U sreagent -d sreagent \
-              -c "SELECT count(*) FROM pg_indexes WHERE indexname LIKE 'fleet_heartbeat_history_%'"
+              -c "SELECT count(*) FROM pg_indexes WHERE indexname IN ('fleet_heartbeat_history_org_time','fleet_heartbeat_history_server_time')"
           )" = "2"
           docker rm -f sreagent-postgres
 
