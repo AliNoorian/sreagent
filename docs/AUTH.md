@@ -8,8 +8,8 @@ permissions attach to folders rather than to individual dashboards.
 
 | Role | Can |
 |---|---|
-| Viewer | read dashboards, query datasources, read alerts and One Shot |
-| Editor | the above, plus write dashboards, acknowledge and silence alerts, and declare incidents |
+| Viewer | read dashboards, query datasources, read alerts, One Shot, and saved investigation results |
+| Editor | the above, plus run Ask SREAgent investigations, write dashboards, acknowledge and silence alerts, and declare incidents |
 | Admin | the above, plus manage users, servers, teams, datasources, auth providers, read the audit log |
 | Owner | the above, plus create or change Owner accounts and transfer ownership |
 
@@ -98,11 +98,13 @@ worse than one that fails loudly.
 
 ## Audit
 
-Implemented authentication events, permission denials, and management
-mutations such as user, connection, alert-route, and server changes land in
-`audit_log`. High-frequency fleet heartbeats do not create audit rows; their
-current state and bounded time-range history live in the fleet tables. Ship
-the audit table to your SIEM as part of the production hardening path.
+Implemented authentication events, permission denials, Ask SREAgent run
+starts/completions/failures, and management mutations such as user, connection,
+alert-route, and server changes land in `audit_log`. Questions are represented
+there by SHA-256 rather than plaintext; the complete run stays in
+`copilot_runs`. High-frequency fleet heartbeats do not create audit rows; their
+current state and bounded time-range history live in the fleet tables. Ship the
+audit table to your SIEM as part of the production hardening path.
 
 ## What we deliberately did not build
 

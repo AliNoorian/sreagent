@@ -34,6 +34,8 @@ jobs:
             python -m unittest discover -s services/api/tests -v
           PYTHONPATH=services/api \
             python -m compileall -q services/api/app
+          PYTHONPATH=services/api \
+            python -c 'from app.main import app; assert app.openapi()["paths"]["/v1/copilot/investigations/stream"]["post"]'
 
       - name: Validate target fleet agent
         run: |
@@ -61,6 +63,7 @@ jobs:
           PYTHONPATH=services/copilot \
             python -m unittest discover -s services/copilot/tests -v
           python -m compileall -q services/copilot/app services/copilot/evals
+          python -m py_compile services/copilot/tests/mock_provider.py
 
       - name: Build SREAgent web console
         working-directory: web
@@ -121,6 +124,20 @@ jobs:
               | tail -n 1
           )"
           test -n "$csrf"
+          investigation_status="$(
+            curl -sS -o /tmp/sreagent-investigation-error \
+              -w '%{http_code}' \
+              -b /tmp/sreagent-cookies \
+              -H "X-CSRF-Token: $csrf" \
+              -H 'Content-Type: application/json' \
+              --data '{
+                "question":"Is the CI fleet healthy?",
+                "context":{"view":"one-shot"}
+              }' \
+              http://127.0.0.1:8080/v1/copilot/investigations/stream
+          )"
+          test "$investigation_status" = "409"
+          python -c 'import json; data=json.load(open("/tmp/sreagent-investigation-error")); assert "model provider" in data["detail"].lower(), data'
           curl -fsS -b /tmp/sreagent-cookies \
             -H "X-CSRF-Token: $csrf" \
             -H 'Content-Type: application/json' \
@@ -176,11 +193,71 @@ jobs:
             --data-urlencode "max_points=120" \
             http://127.0.0.1:8080/v1/fleet/history \
             | python -c 'import json,sys; data=json.load(sys.stdin); kinds={item["entity_type"] for item in data["series"]}; assert kinds == {"server","agent"}, data; assert all(item["points"] for item in data["series"]), data'
+          api_container="$(docker compose ps -q api)"
+          compose_network="$(
+            docker inspect "$api_container" \
+              --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{"\n"}}{{end}}' \
+              | head -n 1
+          )"
+          copilot_image="$(docker compose images -q copilot | head -n 1)"
+          test -n "$compose_network"
+          test -n "$copilot_image"
+          docker run -d --name sreagent-mock-llm \
+            --network "$compose_network" \
+            --entrypoint python \
+            "$copilot_image" tests/mock_provider.py
+          for attempt in $(seq 1 20); do
+            if docker exec sreagent-mock-llm \
+              python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/models')"; then
+              break
+            fi
+            if [ "$attempt" = 20 ]; then
+              docker logs sreagent-mock-llm
+              exit 1
+            fi
+            sleep 1
+          done
+          mock_ip="$(
+            docker inspect sreagent-mock-llm \
+              --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}'
+          )"
+          test -n "$mock_ip"
+          provider_payload="$(
+            python -c 'import json,sys; print(json.dumps({
+              "provider":"openai_compatible",
+              "base_url":"http://sreagent-mock-llm:8000/v1",
+              "model":"ci-model",
+              "api_key":"ci-only-model-key",
+              "allowed_cidrs":[sys.argv[1] + "/32"]
+            }))' "$mock_ip"
+          )"
+          curl -fsS -X PUT -b /tmp/sreagent-cookies \
+            -H "X-CSRF-Token: $csrf" \
+            -H 'Content-Type: application/json' \
+            --data "$provider_payload" \
+            http://127.0.0.1:8080/v1/admin/llm >/dev/null
+          curl -fsS -N --max-time 30 -b /tmp/sreagent-cookies \
+            -H "X-CSRF-Token: $csrf" \
+            -H 'Content-Type: application/json' \
+            --data '{
+              "question":"Is the CI fleet healthy?",
+              "context":{"view":"one-shot"}
+            }' \
+            http://127.0.0.1:3000/api/v1/copilot/investigations/stream \
+            > /tmp/sreagent-investigation.sse
+          grep -q '^event: accepted' /tmp/sreagent-investigation.sse
+          grep -q '"tool":"get_fleet_status"' /tmp/sreagent-investigation.sse
+          grep -q '^event: done' /tmp/sreagent-investigation.sse
+          curl -fsS -b /tmp/sreagent-cookies \
+            'http://127.0.0.1:8080/v1/copilot/investigations?limit=1' \
+            | python -c 'import json,sys; run=json.load(sys.stdin)[0]; assert run["status"] == "completed", run; assert "CI fleet is healthy" in run["answer"], run; assert run["tool_calls"][0]["tool"] == "get_fleet_status", run'
           docker compose ps
 
       - name: Clean up startup smoke test
         if: always()
-        run: docker compose down -v --remove-orphans
+        run: |
+          docker rm -f sreagent-mock-llm 2>/dev/null || true
+          docker compose down -v --remove-orphans
 
       - name: Validate Postgres migrations
         run: |
@@ -209,6 +286,9 @@ jobs:
           docker exec -i sreagent-postgres \
             psql -v ON_ERROR_STOP=1 -U sreagent -d sreagent \
             < deploy/postgres/006_fleet_history.sql
+          docker exec -i sreagent-postgres \
+            psql -v ON_ERROR_STOP=1 -U sreagent -d sreagent \
+            < deploy/postgres/007_copilot_investigations.sql
           test "$(
             docker exec sreagent-postgres \
               psql -At -U sreagent -d sreagent \
@@ -233,6 +313,21 @@ jobs:
             docker exec sreagent-postgres \
               psql -At -U sreagent -d sreagent \
               -c "SELECT count(*) FROM pg_indexes WHERE indexname IN ('fleet_heartbeat_history_org_time','fleet_heartbeat_history_server_time')"
+          )" = "2"
+          test "$(
+            docker exec sreagent-postgres \
+              psql -At -U sreagent -d sreagent \
+              -c "SELECT count(*) FROM permissions WHERE scope='copilot:*' AND action='read'"
+          )" = "3"
+          test "$(
+            docker exec sreagent-postgres \
+              psql -At -U sreagent -d sreagent \
+              -c "SELECT count(*) FROM permissions WHERE scope='copilot:*' AND action='run'"
+          )" = "2"
+          test "$(
+            docker exec sreagent-postgres \
+              psql -At -U sreagent -d sreagent \
+              -c "SELECT count(*) FROM pg_indexes WHERE indexname IN ('copilot_runs_org_created','copilot_runs_org_status')"
           )" = "2"
           docker rm -f sreagent-postgres
 

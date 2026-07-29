@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.model_provider.models import ModelProviderInput, normalize_model_url
+from app.routers.model_provider import internal_config
 
 
 class ModelProviderTests(unittest.TestCase):
@@ -66,3 +70,31 @@ class ModelProviderTests(unittest.TestCase):
                     "allowed_cidrs": ["169.254.0.0/16"],
                 }
             )
+
+
+class ModelProviderRunSnapshotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_investigation_retries_when_provider_changes_during_start(self):
+        settings = SimpleNamespace(internal_token="internal-secret")
+        row = {"slug": "main", "provider": "openai", "model": "gpt-old"}
+        config = {
+            "LLM_PROVIDER": "openai",
+            "LLM_MODEL": "gpt-new",
+            "LLM_BASE_URL": "https://models.example/v1",
+            "LLM_API_KEY": "secret",
+        }
+        with (
+            patch("app.routers.model_provider.settings", settings),
+            patch(
+                "app.routers.model_provider.postgres.fetchrow",
+                new=AsyncMock(return_value=row),
+            ),
+            patch(
+                "app.routers.model_provider.internal_provider_config",
+                new=AsyncMock(return_value=config),
+            ),
+        ):
+            with self.assertRaisesRegex(HTTPException, "provider changed"):
+                await internal_config(
+                    authorization="Bearer internal-secret",
+                    run_id="33333333-3333-3333-3333-333333333333",
+                )

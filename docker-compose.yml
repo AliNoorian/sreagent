@@ -28,6 +28,8 @@ x-py: &py
     SREAGENT_DELIVERY_POLL_INTERVAL_S: "${SREAGENT_DELIVERY_POLL_INTERVAL_S:-1}"
     SREAGENT_COPILOT_URL: "${SREAGENT_COPILOT_URL:-http://copilot:8081}"
     SREAGENT_MIGRATIONS_DIR: "${SREAGENT_MIGRATIONS_DIR:-/migrations}"
+    SREAGENT_CATALOG_DIR: "${SREAGENT_CATALOG_DIR:-/catalog}"
+    SREAGENT_RUNBOOKS_DIR: "${SREAGENT_RUNBOOKS_DIR:-/runbooks}"
     CLICKHOUSE_URL: "${CLICKHOUSE_URL:-}"
     CLICKHOUSE_USER: "${CLICKHOUSE_USER:-sreagent}"
     CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:-sreagent}"
@@ -206,6 +208,7 @@ services:
       - bootstrap-alert-token:/run/secrets/sreagent-alert-token:ro
       - ./catalog:/catalog:ro
       - ./dashboards:/dashboards:ro
+      - ./runbooks:/runbooks:ro
 
   monitor:
     <<: *py
@@ -271,6 +274,7 @@ services:
     ports: ["127.0.0.1:8081:8081"]
     environment:
       SREAGENT_API_INTERNAL_URL: "${SREAGENT_API_INTERNAL_URL:-http://api:8080/v1/internal/llm/config}"
+      SREAGENT_API_URL: "${SREAGENT_API_URL:-http://api:8080}"
       SREAGENT_INTERNAL_TOKEN: "${SREAGENT_INTERNAL_TOKEN:-}"
       SREAGENT_INTERNAL_TOKEN_FILE: "${SREAGENT_INTERNAL_TOKEN_FILE:-/run/secrets/sreagent-internal-token/value}"
       LLM_PROVIDER: "${LLM_PROVIDER:-}"
@@ -287,6 +291,7 @@ services:
       LLM_TEMPERATURE: "${LLM_TEMPERATURE:-0.1}"
       COPILOT_READ_ONLY: "${COPILOT_READ_ONLY:-true}"
       COPILOT_MAX_ROWS_PER_TOOL: "${COPILOT_MAX_ROWS_PER_TOOL:-200}"
+      COPILOT_MAX_CONCURRENT_RUNS: "${COPILOT_MAX_CONCURRENT_RUNS:-2}"
     volumes:
       - ./runbooks:/runbooks:ro
       - bootstrap-internal-token:/run/secrets/sreagent-internal-token:ro

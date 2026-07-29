@@ -67,7 +67,71 @@ def _int(desc: str, default: int) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Telemetry
+# Fleet, alerting, and managed connections
+# ---------------------------------------------------------------------------
+
+@tool(
+    "get_fleet_status",
+    "Current heartbeat status for every registered server and agent. Start here "
+    "for fleet-wide questions or when a server, collector, exporter, or agent "
+    "may be offline.",
+    _obj(server=_str("Optional server UID, hostname, or exact display name")),
+)
+async def get_fleet_status(ctx, server: str | None = None) -> dict:
+    return await ctx.invoke(
+        "get_fleet_status",
+        {"server": server} if server else {},
+    )
+
+
+@tool(
+    "get_connection_health",
+    "Health and last probe result for configured Prometheus, Loki, Tempo, "
+    "Alertmanager, ClickHouse, and Grafana connections. Use this when evidence "
+    "is missing or a telemetry backend may be unreachable.",
+    _obj(),
+)
+async def get_connection_health(ctx) -> dict:
+    return await ctx.invoke("get_connection_health", {})
+
+
+@tool(
+    "get_active_alerts",
+    "Current live Alertmanager alerts, optionally restricted to one service or "
+    "runtime target. Use this before assuming an observed symptom is isolated.",
+    _obj(
+        service=_str("Optional service name"),
+        target=_str("Optional registered runtime target"),
+    ),
+)
+async def get_active_alerts(
+    ctx, service: str | None = None, target: str | None = None
+) -> dict:
+    arguments = {}
+    if service:
+        arguments["service"] = service
+    if target:
+        arguments["target"] = target
+    return await ctx.invoke("get_active_alerts", arguments)
+
+
+@tool(
+    "get_runtime_health",
+    "Current exporter availability, CPU, memory, maximum filesystem usage, and "
+    "recent container OOM events for one registered target.",
+    _obj(
+        target=_str("Target UID returned by get_fleet_status", required=True),
+        minutes=_int("Lookback for recent events", 30),
+    ),
+)
+async def get_runtime_health(ctx, target: str, minutes: int = 30) -> dict:
+    return await ctx.invoke(
+        "get_runtime_health", {"target": target, "minutes": minutes}
+    )
+
+
+# ---------------------------------------------------------------------------
+# Service telemetry
 # ---------------------------------------------------------------------------
 
 @tool(
@@ -78,7 +142,10 @@ def _int(desc: str, default: int) -> dict:
          env=_str("Environment", enum=["prod", "staging"])),
 )
 async def get_slo_status(ctx, service: str, env: str = "prod") -> dict:
-    return await ctx.api.get(f"/v1/slo/status", params={"service": service, "env": env})
+    # The generated SLO recording rules already carry environment/tenant
+    # scoping. `env` remains accepted for prompt compatibility but is never
+    # interpolated into a query by the model.
+    return await ctx.invoke("get_slo_status", {"service": service})
 
 
 @tool(
@@ -88,31 +155,15 @@ async def get_slo_status(ctx, service: str, env: str = "prod") -> dict:
     "tool for 'what is different right now' — prefer it over raw time series.",
     _obj(service=_str("Service name", required=True),
          signal=_str("Signal", required=True, enum=["error_rate", "latency_p99", "throughput", "saturation"]),
-         group_by=_str("Attribute to break down by, e.g. endpoint, pod, region, version"),
          minutes=_int("Length of the window in minutes", 30)),
 )
-async def compare_window(ctx, service: str, signal: str, group_by: str = "name", minutes: int = 30) -> dict:
-    expr = {
-        "error_rate": "countIf(status = 'error') / count()",
-        "latency_p99": "quantile(0.99)(duration_ms)",
-        "throughput": f"count() / {minutes * 60}",
-        "saturation": "max(duration_ms)",
-    }[signal]
-    sql = f"""
-        SELECT {group_by} AS bucket,
-               {expr}                                            AS now,
-               {expr} FILTER (WHERE ts < now() - INTERVAL 1 DAY)  AS day_ago,
-               {expr} FILTER (WHERE ts < now() - INTERVAL 7 DAY)  AS week_ago
-        FROM sreagent.spans
-        WHERE service = '{service}'
-          AND (ts > now() - INTERVAL {minutes} MINUTE
-               OR ts BETWEEN now() - INTERVAL 1 DAY - INTERVAL {minutes} MINUTE AND now() - INTERVAL 1 DAY
-               OR ts BETWEEN now() - INTERVAL 7 DAY - INTERVAL {minutes} MINUTE AND now() - INTERVAL 7 DAY)
-        GROUP BY bucket
-        ORDER BY now - day_ago DESC
-        LIMIT {MAX_ROWS}
-    """
-    return await ctx.query(sql, note=f"{signal} now vs 24h vs 7d, by {group_by}")
+async def compare_window(
+    ctx, service: str, signal: str, minutes: int = 30
+) -> dict:
+    return await ctx.invoke(
+        "compare_window",
+        {"service": service, "signal": signal, "minutes": minutes},
+    )
 
 
 @tool(
@@ -140,26 +191,30 @@ async def list_changes(ctx, service: str, include_dependencies: bool = True, hou
     "search_logs",
     "Search error and warning logs, clustered into patterns so you see 12 "
     "distinct failures rather than 40,000 lines of the same one.",
-    _obj(service=_str("Service name", required=True),
+    _obj(service=_str("Service name"),
+         target=_str("Runtime target UID"),
          contains=_str("Substring or token to match in the log body"),
          severity=_str("Minimum severity", enum=["warn", "error", "fatal"]),
          minutes=_int("Lookback in minutes", 30)),
 )
-async def search_logs(ctx, service: str, contains: str = "", severity: str = "error", minutes: int = 30) -> dict:
-    match = f"AND positionCaseInsensitive(body, '{contains}') > 0" if contains else ""
-    sql = f"""
-        SELECT count() AS occurrences,
-               any(body) AS example,
-               min(ts) AS first_seen,
-               max(ts) AS last_seen,
-               groupArraySample(3)(trace_id) AS example_traces
-        FROM sreagent.logs
-        WHERE service = '{service}' AND severity >= '{severity}'
-          AND ts > now() - INTERVAL {minutes} MINUTE {match}
-        GROUP BY normalizeQuery(body)
-        ORDER BY occurrences DESC LIMIT {MAX_ROWS}
-    """
-    return await ctx.query(sql, note=f"clustered {severity}+ logs for {service}")
+async def search_logs(
+    ctx,
+    service: str | None = None,
+    target: str | None = None,
+    contains: str = "",
+    severity: str = "error",
+    minutes: int = 30,
+) -> dict:
+    arguments = {
+        "contains": contains,
+        "severity": severity,
+        "minutes": minutes,
+    }
+    if service:
+        arguments["service"] = service
+    if target:
+        arguments["target"] = target
+    return await ctx.invoke("search_logs", arguments)
 
 
 @tool(
@@ -201,13 +256,16 @@ async def get_dependency_health(ctx, service: str, minutes: int = 30) -> dict:
 
 @tool(
     "search_runbooks",
-    "Semantic search over runbooks, ADRs and past postmortems. Cite the "
+    "Ranked lexical search over mounted Markdown runbooks. Cite the "
     "source ref in your answer; an uncited procedure is a guess.",
     _obj(question=_str("What you need to know", required=True),
          service=_str("Restrict to one service if you know it")),
 )
 async def search_runbooks(ctx, question: str, service: str | None = None) -> dict:
-    return await ctx.rag.search(question, service=service, k=6)
+    arguments = {"question": question}
+    if service:
+        arguments["service"] = service
+    return await ctx.invoke("search_runbooks", arguments)
 
 
 @tool(
@@ -257,8 +315,12 @@ async def post_timeline_note(ctx, body: str, evidence_ref: str | None = None) ->
     return {"appended": True}
 
 
-def schemas(include_mutating: bool = True) -> list[dict]:
+def schemas(
+    include_mutating: bool = True,
+    allowed: set[str] | None = None,
+) -> list[dict]:
     return [
         t.schema() for t in REGISTRY.values()
-        if include_mutating or not t.mutating
+        if (include_mutating or not t.mutating)
+        and (allowed is None or t.name in allowed)
     ]

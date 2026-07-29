@@ -98,6 +98,9 @@ GET  /readyz                     process readiness and redacted model state
 GET  /v1/admin/llm               dashboard-managed provider status
 PUT  /v1/admin/llm               save provider settings and encrypted key
 POST /v1/admin/llm/test          test the saved provider
+POST /v1/copilot/investigations/stream
+                                  authenticated live investigation (SSE)
+GET  /v1/copilot/investigations  tenant-scoped run history
 ```
 
 The live test accepts no URL or API key in its body.
@@ -153,12 +156,21 @@ include a general-purpose PII scrubber.
 
 ## Current investigation limits
 
-`COPILOT_MAX_ROWS_PER_TOOL` (default `200`) caps implemented tool results. The
-standalone investigation loop also has code-level defaults of 12 tool steps
-and 180 seconds. The authenticated investigation API, persistence context,
-streaming dashboard integration, and organization-level token budget are not
-wired yet, so provider setup and connection testing should not be mistaken for
-a complete live incident-copilot workflow.
+`COPILOT_MAX_ROWS_PER_TOOL` (default `200`) caps compatible offline/evaluation
+tools; every live control-plane tool also applies a fixed result cap. A run has
+code-level defaults of 12 model steps, 16 total tool calls, no more than four
+concurrent calls per step, and a strict 180-second wall clock. The API
+transport allows 210 seconds and caps the SSE response at 2 MiB. The copilot
+admits two concurrent runs by default (`COPILOT_MAX_CONCURRENT_RUNS`) and
+returns a clear capacity error instead of building an unbounded in-memory
+queue.
+
+The live path currently covers Fleet, managed connection health,
+Alertmanager, Prometheus SLO/service/runtime signals, clustered Loki patterns,
+and mounted Markdown runbooks. Tempo trace search, organisation-level token or
+cost budgets, automatic incident-timeline attachment, and a general-purpose
+PII scrubber remain future work. Tool actions are read-only proposals and are
+never executed against production.
 
 ## Improving it
 

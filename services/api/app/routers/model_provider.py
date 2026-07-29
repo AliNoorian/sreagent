@@ -4,10 +4,11 @@ import hmac
 import json
 
 import httpx
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 
 from ..auth.rbac import Principal, audit, require, require_mfa
 from ..config import settings
+from ..db import postgres
 from ..model_provider.models import (
     ModelProviderInput,
     ModelProviderPublic,
@@ -79,7 +80,9 @@ async def test_provider(principal: Principal = Depends(_model_admin)):
         raise HTTPException(409, "Save and enable a model provider first.")
     try:
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(150, connect=5), follow_redirects=False
+            timeout=httpx.Timeout(150, connect=5),
+            follow_redirects=False,
+            trust_env=False,
         ) as client:
             response = await client.post(
                 f"{settings.copilot_url}/internal/llm/test",
@@ -115,11 +118,37 @@ async def test_provider(principal: Principal = Depends(_model_admin)):
 @router.get("/internal/llm/config", include_in_schema=False)
 async def internal_config(
     authorization: str | None = Header(default=None),
+    run_id: str | None = Query(default=None, max_length=64),
 ):
     _internal_token(authorization)
-    config = await internal_provider_config("main")
+    org_slug = "main"
+    run_provider = None
+    run_model = None
+    if run_id:
+        row = await postgres.fetchrow(
+            """SELECT o.slug, r.provider, r.model
+               FROM copilot_runs r
+               JOIN orgs o ON o.id=r.org_id
+               WHERE r.id=$1""",
+            run_id,
+        )
+        if row is None:
+            raise HTTPException(404, "Investigation run not found.")
+        org_slug = row["slug"]
+        run_provider = row["provider"]
+        run_model = row["model"]
+    config = await internal_provider_config(org_slug)
     if config is None:
         return Response(status_code=204)
+    if run_id and (
+        config.get("LLM_PROVIDER") != run_provider
+        or config.get("LLM_MODEL") != run_model
+    ):
+        raise HTTPException(
+            409,
+            "The model provider changed while the investigation was starting; "
+            "start the investigation again.",
+        )
     try:
         await validate_outbound_target(
             config["LLM_BASE_URL"],

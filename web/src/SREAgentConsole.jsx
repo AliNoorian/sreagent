@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 
 /* ===========================================================================
    SREAgent console
@@ -45,6 +45,55 @@ async function apiFetch(path, options = {}) {
     throw new Error(detail);
   }
   return body;
+}
+
+async function apiStream(path, options, onEvent) {
+  const method = (options.method || "POST").toUpperCase();
+  const headers = {
+    Accept: "text/event-stream",
+    ...(options.body ? { "Content-Type": "application/json" } : {}),
+    ...(options.headers || {}),
+  };
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    const csrf = decodeURIComponent(cookie("sreagent_csrf"));
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+  }
+  const response = await fetch(`${API}${path}`, { ...options, method, headers });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = Array.isArray(body?.detail)
+      ? body.detail.map((item) => item.msg).join("; ")
+      : body?.detail || `HTTP ${response.status}`;
+    throw new Error(detail);
+  }
+  if (!response.body) throw new Error("This browser cannot read streamed investigations.");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+    let boundary = buffer.match(/\r?\n\r?\n/);
+    while (boundary) {
+      const block = buffer.slice(0, boundary.index);
+      buffer = buffer.slice(boundary.index + boundary[0].length);
+      let event = "message";
+      const data = [];
+      block.split(/\r?\n/).forEach((line) => {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+      });
+      if (data.length) {
+        let payload;
+        try { payload = JSON.parse(data.join("\n")); }
+        catch { payload = { message: data.join("\n") }; }
+        onEvent(event, payload);
+      }
+      boundary = buffer.match(/\r?\n\r?\n/);
+    }
+    if (done) break;
+  }
 }
 
 const DS = {
@@ -462,18 +511,110 @@ const inputStyle = {
 function GlobalAsk({ can, context, onClose }) {
   const [question, setQuestion] = useState("");
   const [feedback, setFeedback] = useState("");
-  const ask = () => {
-    if (!question.trim()) {
-      setFeedback("Enter a question first.");
+  const [run, setRun] = useState({
+    status: "idle", runId: "", progress: "", answer: "", evidence: [], error: "",
+  });
+  const controllerRef = useRef(null);
+
+  useEffect(() => () => controllerRef.current?.abort(), []);
+
+  const stop = () => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    setRun((current) => ({
+      ...current,
+      status: "cancelled",
+      progress: "",
+      error: "Investigation stopped.",
+    }));
+  };
+
+  const ask = async () => {
+    const clean = question.trim();
+    if (clean.length < 3) {
+      setFeedback("Enter a question with at least three characters.");
       return;
     }
-    setFeedback(
-      "The authenticated live investigation workflow is still pre-alpha; your question has not been sent."
-    );
+    if (!can("Editor") || run.status === "running") return;
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    let finished = false;
+    setFeedback("");
+    setRun({
+      status: "running", runId: "", progress: "Starting authenticated investigation…",
+      answer: "", evidence: [], error: "",
+    });
+    try {
+      await apiStream("/copilot/investigations/stream", {
+        method: "POST",
+        signal: controller.signal,
+        body: JSON.stringify({
+          question: clean,
+          context: {
+            view: context.view,
+            ...(context.service ? { service: context.service } : {}),
+          },
+        }),
+      }, (event, payload) => {
+        if (event === "accepted") {
+          setRun((current) => ({ ...current, runId: payload.run_id || "" }));
+        } else if (event === "tool_start") {
+          const tool = String(payload.tool || "evidence query").replaceAll("_", " ");
+          setRun((current) => ({
+            ...current, progress: `Running ${tool}…`,
+          }));
+        } else if (event === "tool_result") {
+          const tool = String(payload.tool || "query").replaceAll("_", " ");
+          setRun((current) => ({
+            ...current,
+            progress: payload.ok === false
+              ? `${tool} returned a gap; continuing…`
+              : `${tool} complete; analysing evidence…`,
+          }));
+        } else if (event === "done") {
+          finished = true;
+          setRun((current) => ({
+            ...current,
+            status: "completed",
+            progress: "",
+            answer: payload.answer || "The model returned an empty answer.",
+            evidence: Array.isArray(payload.evidence) ? payload.evidence : [],
+          }));
+        } else if (event === "error") {
+          finished = true;
+          setRun((current) => ({
+            ...current,
+            status: "failed",
+            progress: "",
+            error: payload.message || "The investigation failed.",
+          }));
+        }
+      });
+      if (!finished && !controller.signal.aborted) {
+        setRun((current) => ({
+          ...current,
+          status: "failed",
+          progress: "",
+          error: "The investigation stream ended without a final result.",
+        }));
+      }
+    } catch (error) {
+      if (error.name !== "AbortError") {
+        setRun((current) => ({
+          ...current, status: "failed", progress: "", error: error.message,
+        }));
+      }
+    } finally {
+      if (controllerRef.current === controller) controllerRef.current = null;
+    }
   };
+
+  const statusColor = run.status === "completed" ? C.mint
+    : run.status === "failed" || run.status === "cancelled" ? C.rose
+    : C.gold;
   return <div style={{ padding: "10px 15px", borderBottom: `1px solid ${C.line}`,
     background: "linear-gradient(90deg, rgba(98,182,255,.07), rgba(155,140,240,.05))",
-    flexShrink: 0 }}>
+    flexShrink: 0, maxHeight: 390, overflowY: "auto" }}>
     <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 7 }}>
       <span style={{ width: 7, height: 7, borderRadius: 2, background: C.ice,
         boxShadow: `0 0 10px ${C.ice}` }} />
@@ -485,7 +626,7 @@ function GlobalAsk({ can, context, onClose }) {
         GLOBAL
       </span>
       <span style={{ font: `400 10px ${MONO}`, color: C.dim }}>
-        context · {context}
+        context · {context.label}{context.service ? ` · ${context.service}` : ""}
       </span>
       <div style={{ flex: 1 }} />
       <button aria-label={`Close Ask ${PRODUCT_NAME}`} title="Close"
@@ -495,16 +636,55 @@ function GlobalAsk({ can, context, onClose }) {
     </div>
     <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
       <input value={question} onChange={(event) => { setQuestion(event.target.value); setFeedback(""); }}
-        onKeyDown={(event) => event.key === "Enter" && ask()}
-        placeholder="Ask about any service, server, agent, alert, log, or trace…"
+        disabled={run.status === "running"}
+        onKeyDown={(event) => event.key === "Enter" && !event.shiftKey && ask()}
+        placeholder="Ask about a service, server, agent, alert, metric, log, or runbook…"
         style={{ ...inputStyle, flex: 1, minWidth: 220, padding: "8px 11px" }} />
-      <Btn kind="primary" disabled={!can("Editor")} onClick={ask}
+      <Btn kind="primary" disabled={!can("Editor") || run.status === "running"} onClick={ask}
         title={can("Editor") ? "" : "Viewers cannot start investigations"}>
-        Investigate
+        {run.status === "running" ? "Investigating…" : "Investigate"}
       </Btn>
+      {run.status === "running" && <Btn onClick={stop}>Stop</Btn>}
     </div>
     {feedback && <div style={{ font: `400 9.5px/1.5 ${MONO}`, color: C.gold,
       marginTop: 6 }}>{feedback}</div>}
+    {run.status !== "idle" && <div style={{ marginTop: 8, border: `1px solid ${C.line}`,
+      background: "rgba(8,12,20,.72)", borderRadius: 3, padding: "9px 11px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 7,
+        font: `500 9px ${MONO}`, color: statusColor, letterSpacing: ".08em",
+        textTransform: "uppercase" }}>
+        <span style={{ width: 5, height: 5, borderRadius: "50%", background: statusColor,
+          animation: run.status === "running" ? "srePulse 1.2s ease-in-out infinite" : "none" }} />
+        {run.status}
+        {run.runId && <span style={{ color: C.dim, textTransform: "none",
+          letterSpacing: 0 }}>run · {run.runId.slice(0, 8)}</span>}
+      </div>
+      {run.progress && <div style={{ font: `400 10.5px ${MONO}`, color: C.muted,
+        marginTop: 7 }}>{run.progress}</div>}
+      {run.error && <div style={{ font: `400 10.5px/1.55 ${MONO}`, color: C.rose,
+        marginTop: 7 }}>{run.error}</div>}
+      {run.answer && <div style={{ font: `400 12px/1.65 ${SANS}`, color: C.text,
+        marginTop: 9, whiteSpace: "pre-wrap" }}>{run.answer}</div>}
+      {run.evidence.length > 0 && <div style={{ marginTop: 10 }}>
+        <Label style={{ marginBottom: 6 }}>Evidence queries · {run.evidence.length}</Label>
+        <div style={{ display: "grid", gap: 5 }}>
+          {run.evidence.map((item, index) => <div key={`${item.tool}-${index}`}
+            style={{ padding: "6px 8px", border: `1px solid ${C.line}`,
+              background: C.panel, borderRadius: 2 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center",
+              font: `500 9.5px ${MONO}`, color: C.ice }}>
+              {String(item.tool || "query").replaceAll("_", " ")}
+              {item.rows != null && <span style={{ color: C.dim }}>{item.rows} rows</span>}
+            </div>
+            {item.note && <div style={{ color: C.muted, font: `400 10px/1.45 ${SANS}`,
+              marginTop: 4 }}>{item.note}</div>}
+            {item.query && <code style={{ display: "block", color: C.dim,
+              font: `400 9px/1.45 ${MONO}`, marginTop: 4, whiteSpace: "pre-wrap",
+              overflowWrap: "anywhere" }}>{item.query}</code>}
+          </div>)}
+        </div>
+      </div>}
+    </div>}
   </div>;
 }
 
@@ -2668,7 +2848,13 @@ export default function SREAgentConsole() {
         </div>
       </div>
 
-      {askOpen && <GlobalAsk can={can} context={active.label} onClose={closeAsk} />}
+      {askOpen && <GlobalAsk can={can}
+        context={{
+          label: active.label,
+          view,
+          ...(view === "watch" ? { service: svc } : {}),
+        }}
+        onClose={closeAsk} />}
 
       {/* view header */}
       <div style={{ display: "flex", alignItems: "baseline", gap: 12, padding: "13px 16px 0" }}>

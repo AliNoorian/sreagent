@@ -48,6 +48,8 @@ class Settings:
         "POSTGRES_DSN", "postgresql://sreagent:sreagent@postgres:5432/sreagent"
     )
     migrations_dir: str = os.getenv("SREAGENT_MIGRATIONS_DIR", "/migrations")
+    catalog_dir: str = os.getenv("SREAGENT_CATALOG_DIR", "/catalog")
+    runbooks_dir: str = os.getenv("SREAGENT_RUNBOOKS_DIR", "/runbooks")
     clickhouse_url: str = os.getenv("CLICKHOUSE_URL", "http://clickhouse:8123")
     clickhouse_user: str = os.getenv("CLICKHOUSE_USER", "sreagent")
     clickhouse_password: str = os.getenv("CLICKHOUSE_PASSWORD", "sreagent")
