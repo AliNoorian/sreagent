@@ -48,27 +48,32 @@ On one Linux Docker host:
 
 ```bash
 cd deploy/target-runtime
-docker compose up -d
-# Or: docker-compose up -d
+docker compose up -d --build
+# Or: docker-compose up -d --build
 ```
 
 The bundle runs node_exporter and cAdvisor and uses Grafana Alloy for host,
 container, process, Docker, journald, and OTLP telemetry. Exporter ports remain
-inside the target telemetry network.
+inside the target telemetry network. Its fleet agent sends a bounded outbound
+heartbeat without mounting the Docker socket.
 
 These defaults start the collectors and address the Docker host gateway. The
 central host must bind its ingest ports to a private/bridge interface with the
 deployment-level `OBSERVABILITY_BIND_ADDRESS` override or expose them through
-an authenticated TLS gateway before delivery can succeed. For a remote host,
-open **Admin → Setup → Target-runtime generator**, enter a stable target ID
-and the central private address, then save the copied values to
-`deploy/target-runtime/.env`.
+an authenticated TLS gateway before delivery can succeed. Before the
+production start, open **Servers**, register the host and its expected agents,
+then save the one-time generated environment to
+`deploy/target-runtime/.env`. It includes the stable target identity, central
+telemetry endpoints, control-plane URL, custom agent probes, and enrollment
+token.
 
-Verify the collectors with `docker compose logs -f alloy`, then query the new
-`target_id` in Prometheus and Loki.
+Run `docker compose up -d --build`, verify the collectors with
+`docker compose logs -f alloy fleet-agent`, then open **One Shot**. You can
+also query the new `target` label in Prometheus and Loki.
 
 **Done when:** host/container metrics and one log stream from the target carry
-the expected `target_id`, `environment`, `site`, and `org` labels.
+the expected `target`, `environment`, `site`, and `org` labels, while One Shot
+shows the server and its agents healthy.
 
 ## Week 1 — define one defensible SLO
 

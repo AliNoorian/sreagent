@@ -4,6 +4,10 @@ common:
   ring: {kvstore: {store: inmemory}}
   replication_factor: 1
   path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
 schema_config:
   configs:
     - from: 2024-01-01
@@ -29,3 +33,4 @@ ruler:
 compactor:
   working_directory: /loki/compactor
   retention_enabled: true
+  delete_request_store: filesystem

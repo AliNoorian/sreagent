@@ -9,8 +9,9 @@ These came first; everything below follows from them.
 2. **The model is a guest.** It gets narrow tools, a step budget and no write
    access. Anything it can do, a human can do faster with a click, and must be
    able to verify afterwards.
-3. **No custom agent to roll out.** Ingest is OTLP. If you can't get the data in
-   without a platform migration, nobody will adopt this.
+3. **No proprietary telemetry agent.** Ingest is OTLP, Prometheus remote write,
+   and Loki push. A tiny optional fleet heartbeat is bundled only to enumerate
+   expected servers and probe the collectors already running beside it.
 4. **Adoptable on day one.** If getting value requires replatforming your
    telemetry first, nobody gets value. Point SREAgent at the Prometheus and
    Loki you already run.
@@ -31,14 +32,17 @@ process metrics plus Docker and system journal logs, and provides a local OTLP
 gateway for applications. Metrics remote-write to Prometheus, logs push to
 Loki, and OTLP flows through the central collector to Prometheus, Loki and
 Tempo. The target needs outbound connectivity only; exporter ports remain
-inside its telemetry network. See
+inside its telemetry network. A separate unprivileged fleet process probes
+node_exporter, cAdvisor, Alloy, and configured HTTP health endpoints, then
+sends a token-authenticated heartbeat. It does not mount the Docker socket. See
 [`deploy/target-runtime/`](../deploy/target-runtime/README.md) and
 [ADR 0004](adr/0004-target-runtime-telemetry.md).
 
 **Control plane (Postgres + pgvector).** Low volume, human-curated, must not be
 lost: orgs, users, teams, permissions, folders, the service catalog, SLO
-definitions, dashboards, incidents, timelines, managed connections, and
-implemented audit records. The schema also reserves model-run and embedding
+definitions, dashboards, incidents, timelines, managed connections, registered
+servers, agent inventories, bounded heartbeat history, and implemented audit
+records. The schema also reserves model-run and embedding
 storage for the pre-alpha investigation path. Small enough to back up with
 standard Postgres tooling; restore time depends on the operator's tested
 backup design.
@@ -53,6 +57,13 @@ outbound path blocks redirects, metadata/loopback targets, unexpected headers,
 unbounded responses, and private networks that were not explicitly allowlisted.
 Alertmanager remains the primary alerting data plane; the SREAgent receiver is
 an additional route rather than a replacement for native paging.
+
+Fleet enrollment follows the same control/data separation. An administrator
+defines expected inventory in Postgres. The API returns an enrollment token
+once and stores only its hash. A valid target heartbeat can update observed
+host facts and the health of agents on that one server; it cannot change
+organisation, environment, site, or another server. Missing heartbeats become
+offline in the read model after 120 seconds by default.
 
 ### What we give up
 

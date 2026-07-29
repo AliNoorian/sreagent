@@ -270,9 +270,16 @@ async def issue_session(response: Response, user_id: str, org_id: str,
     raw, digest = new_token("sre_sess")
     csrf = secrets.token_urlsafe(32)
     await postgres.execute(
-        """INSERT INTO sessions (user_id, org_id, token_hash, user_agent, ip,
-                                 mfa_satisfied, expires_at)
-           VALUES ($1,$2,$3,$4,$5,$6, now() + $7::interval)""",
+        """WITH issued AS (
+               INSERT INTO sessions (
+                   user_id, org_id, token_hash, user_agent, ip,
+                   mfa_satisfied, expires_at
+               )
+               VALUES ($1,$2,$3,$4,$5,$6, now() + $7::interval)
+               RETURNING user_id
+           )
+           UPDATE users SET last_seen_at=now()
+           WHERE id=(SELECT user_id FROM issued)""",
         user_id, org_id, digest, request.headers.get("user-agent"),
         request.client.host if request.client else None, mfa_satisfied, SESSION_TTL,
     )

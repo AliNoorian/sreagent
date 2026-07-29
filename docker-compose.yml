@@ -23,10 +23,12 @@ x-py: &py
     SREAGENT_OUTBOUND_ALLOW_HOSTS: "${SREAGENT_OUTBOUND_ALLOW_HOSTS:-prometheus,loki,tempo,alertmanager,clickhouse,grafana,copilot,ollama,vllm}"
     SREAGENT_OUTBOUND_ALLOW_CIDRS: "${SREAGENT_OUTBOUND_ALLOW_CIDRS:-}"
     SREAGENT_CONNECTION_HEALTH_INTERVAL_S: "${SREAGENT_CONNECTION_HEALTH_INTERVAL_S:-60}"
+    SREAGENT_FLEET_STALE_AFTER_S: "${SREAGENT_FLEET_STALE_AFTER_S:-120}"
+    SREAGENT_FLEET_HISTORY_RETENTION_DAYS: "${SREAGENT_FLEET_HISTORY_RETENTION_DAYS:-30}"
     SREAGENT_DELIVERY_POLL_INTERVAL_S: "${SREAGENT_DELIVERY_POLL_INTERVAL_S:-1}"
     SREAGENT_COPILOT_URL: "${SREAGENT_COPILOT_URL:-http://copilot:8081}"
     SREAGENT_MIGRATIONS_DIR: "${SREAGENT_MIGRATIONS_DIR:-/migrations}"
-    CLICKHOUSE_URL: "${CLICKHOUSE_URL:-http://clickhouse:8123}"
+    CLICKHOUSE_URL: "${CLICKHOUSE_URL:-}"
     CLICKHOUSE_USER: "${CLICKHOUSE_USER:-sreagent}"
     CLICKHOUSE_PASSWORD: "${CLICKHOUSE_PASSWORD:-sreagent}"
     PROMETHEUS_URL: "${PROMETHEUS_URL:-http://prometheus:9090}"
@@ -211,6 +213,10 @@ services:
       context: .
       dockerfile: services/api/Dockerfile
     command: ["python", "-m", "app.monitor"]
+    # This is a background worker, not an HTTP server. Disable the API image's
+    # inherited /healthz check instead of reporting a false unhealthy state.
+    healthcheck:
+      disable: true
     environment:
       POSTGRES_DSN: "${POSTGRES_DSN:-postgresql://sreagent:sreagent@postgres:5432/sreagent}"
       SREAGENT_ENV: "${SREAGENT_ENV:-dev}"
