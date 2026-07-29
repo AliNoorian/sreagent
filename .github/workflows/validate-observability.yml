@@ -204,8 +204,9 @@ jobs:
           test -n "$copilot_image"
           docker run -d --name sreagent-mock-llm \
             --network "$compose_network" \
+            --volume "$PWD/services/copilot/tests/mock_provider.py:/srv/mock_provider.py:ro" \
             --entrypoint python \
-            "$copilot_image" tests/mock_provider.py
+            "$copilot_image" /srv/mock_provider.py
           for attempt in $(seq 1 20); do
             if docker exec sreagent-mock-llm \
               python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/models')"; then
