@@ -110,6 +110,29 @@ const TRACES = [
 ];
 
 const ROLE_RANK = { Viewer: 0, Editor: 1, Admin: 2, Owner: 3 };
+const STATUS_COLOR = {
+  healthy: C.mint,
+  degraded: C.gold,
+  unhealthy: C.rose,
+  offline: C.rose,
+  unknown: C.dim,
+  disabled: C.dim,
+};
+
+function relativeTime(value) {
+  if (!value) return "never";
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+function formatBytes(value) {
+  if (!value) return "—";
+  const gib = Number(value) / (1024 ** 3);
+  return `${gib >= 10 ? gib.toFixed(0) : gib.toFixed(1)} GiB`;
+}
 
 /* --- primitives ----------------------------------------------------------- */
 const Label = ({ children, style }) => (
@@ -202,6 +225,18 @@ const Sev = ({ s }) => {
       color: map[s], border: `1px solid ${map[s]}55`, background: `${map[s]}14`,
       padding: "2px 6px", borderRadius: 2 }}>{s}</span>
   );
+};
+
+const StatusPill = ({ status = "unknown" }) => {
+  const color = STATUS_COLOR[status] || C.dim;
+  return <span style={{ display: "inline-flex", alignItems: "center", gap: 6,
+    color, border: `1px solid ${color}55`, background: `${color}12`,
+    padding: "3px 7px", borderRadius: 2, font: `500 9px ${MONO}`,
+    letterSpacing: "0.08em", textTransform: "uppercase", whiteSpace: "nowrap" }}>
+    <span style={{ width: 5, height: 5, borderRadius: "50%", background: color,
+      boxShadow: status === "healthy" ? `0 0 7px ${color}` : "none" }} />
+    {status}
+  </span>;
 };
 
 /* --- login ---------------------------------------------------------------- */
@@ -423,6 +458,55 @@ const inputStyle = {
   border: `1px solid ${C.line}`, borderRadius: 3, color: C.text,
   font: `400 12.5px ${MONO}`, padding: "10px 12px", outline: "none",
 };
+
+function GlobalAsk({ can, context, onClose }) {
+  const [question, setQuestion] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const ask = () => {
+    if (!question.trim()) {
+      setFeedback("Enter a question first.");
+      return;
+    }
+    setFeedback(
+      "The authenticated live investigation workflow is still pre-alpha; your question has not been sent."
+    );
+  };
+  return <div style={{ padding: "10px 15px", borderBottom: `1px solid ${C.line}`,
+    background: "linear-gradient(90deg, rgba(98,182,255,.07), rgba(155,140,240,.05))",
+    flexShrink: 0 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 7 }}>
+      <span style={{ width: 7, height: 7, borderRadius: 2, background: C.ice,
+        boxShadow: `0 0 10px ${C.ice}` }} />
+      <span style={{ font: `500 11px ${MONO}`, color: C.text }}>
+        Ask {PRODUCT_NAME}
+      </span>
+      <span style={{ font: `400 9px ${MONO}`, color: C.violet,
+        border: `1px solid ${C.violet}55`, padding: "2px 6px", borderRadius: 2 }}>
+        GLOBAL
+      </span>
+      <span style={{ font: `400 10px ${MONO}`, color: C.dim }}>
+        context · {context}
+      </span>
+      <div style={{ flex: 1 }} />
+      <button aria-label={`Close Ask ${PRODUCT_NAME}`} title="Close"
+        onClick={onClose} style={{ width: 24, height: 24, borderRadius: 3,
+          border: `1px solid ${C.line}`, color: C.muted, background: "transparent",
+          cursor: "pointer", font: `500 15px ${MONO}`, lineHeight: 1 }}>×</button>
+    </div>
+    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+      <input value={question} onChange={(event) => { setQuestion(event.target.value); setFeedback(""); }}
+        onKeyDown={(event) => event.key === "Enter" && ask()}
+        placeholder="Ask about any service, server, agent, alert, log, or trace…"
+        style={{ ...inputStyle, flex: 1, minWidth: 220, padding: "8px 11px" }} />
+      <Btn kind="primary" disabled={!can("Editor")} onClick={ask}
+        title={can("Editor") ? "" : "Viewers cannot start investigations"}>
+        Investigate
+      </Btn>
+    </div>
+    {feedback && <div style={{ font: `400 9.5px/1.5 ${MONO}`, color: C.gold,
+      marginTop: 6 }}>{feedback}</div>}
+  </div>;
+}
 
 /* --- Command -------------------------------------------------------------- */
 function Command() {
@@ -724,17 +808,6 @@ function Watch({ svcName, setSvc, can }) {
         </Panel>
       </div>
 
-      <Panel title={`Ask ${PRODUCT_NAME}`} right={<DsBadge ds="prom" />}>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <input placeholder="What changed in the last hour?" style={{ ...inputStyle, flex: 1, minWidth: 200 }} />
-          <Btn kind="primary" disabled={!can("Editor")}
-            title={can("Editor") ? "" : "Viewers cannot start investigations"}>Investigate</Btn>
-        </div>
-        <div style={{ font: `400 10.5px/1.6 ${SANS}`, color: C.dim, marginTop: 10 }}>
-          Runs on your model, reads through the same query gateway you do, and can propose a
-          rollback but never execute one.
-        </div>
-      </Panel>
     </div>
   );
 }
@@ -1017,7 +1090,7 @@ function LLMProviderPanel() {
 }
 
 const Field = ({ label, children, wide }) => (
-  <label style={{ minWidth: 0, gridColumn: wide ? "1 / -1" : undefined }}>
+  <label style={{ display: "block", minWidth: 0, gridColumn: wide ? "1 / -1" : undefined }}>
     <Label style={{ marginBottom: 6 }}>{label}</Label>
     {children}
   </label>
@@ -1041,7 +1114,7 @@ const Check = ({ checked, onChange, children }) => (
 
 function Feedback({ value }) {
   if (!value) return null;
-  const good = /saved|healthy|delivered|created|expired|connected/i.test(value);
+  const good = /saved|healthy|delivered|created|registered|updated|copied|rotated|enabled|connected/i.test(value);
   return <div style={{ padding: "8px 10px", border: `1px solid ${good ? C.mint : C.gold}44`,
     background: `${good ? C.mint : C.gold}0D`, color: good ? C.mint : C.gold,
     borderRadius: 3, font: `400 10.5px/1.5 ${MONO}` }}>{value}</div>;
@@ -1670,13 +1743,511 @@ function AlertManagementPanel({ user }) {
   </div>;
 }
 
-function SetupPanel({ openSection }) {
+const defaultAgentInventory = () => [
+  { uid: "node-exporter", name: "Node Exporter", kind: "metrics", version: "1.12.1",
+    endpoint: "http://node-exporter:9100/metrics", capabilities: "host metrics" },
+  { uid: "cadvisor", name: "cAdvisor", kind: "containers", version: "0.60.5",
+    endpoint: "http://cadvisor:8080/healthz", capabilities: "container metrics" },
+  { uid: "alloy", name: "Grafana Alloy", kind: "collector", version: "1.18.0",
+    endpoint: "http://alloy:12345/-/ready", capabilities: "metrics, logs, traces" },
+];
+
+const ONE_SHOT_RANGES = [
+  ["15m", "Last 15 minutes", 15 * 60],
+  ["1h", "Last 1 hour", 60 * 60],
+  ["6h", "Last 6 hours", 6 * 60 * 60],
+  ["24h", "Last 24 hours", 24 * 60 * 60],
+  ["7d", "Last 7 days", 7 * 24 * 60 * 60],
+  ["30d", "Last 30 days", 30 * 24 * 60 * 60],
+  ["custom", "Custom range", null],
+];
+const ONE_SHOT_REFRESH = [
+  [0, "Off"],
+  [5, "5s"],
+  [10, "10s"],
+  [30, "30s"],
+  [60, "1m"],
+  [300, "5m"],
+];
+
+function localDateTimeValue(value) {
+  const date = new Date(value);
+  const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return shifted.toISOString().slice(0, 16);
+}
+
+function oneShotRange(preset, customFrom, customTo) {
+  if (preset === "custom") {
+    const start = new Date(customFrom);
+    const end = new Date(customTo);
+    if (!customFrom || !customTo || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      throw new Error("Choose a valid From and To time.");
+    }
+    if (end <= start) throw new Error("The To time must be after the From time.");
+    return { start, end, label: `${start.toLocaleString()} → ${end.toLocaleString()}` };
+  }
+  const selected = ONE_SHOT_RANGES.find(([key]) => key === preset) || ONE_SHOT_RANGES[1];
+  const end = new Date();
+  const start = new Date(end.getTime() - selected[2] * 1000);
+  return { start, end, label: selected[1] };
+}
+
+function FleetHistoryStrip({ series, fromTime, toTime }) {
+  const slots = 48;
+  const start = new Date(fromTime).getTime();
+  const end = new Date(toTime).getTime();
+  const width = Math.max(1, end - start);
+  const buckets = Array(slots).fill(null);
+  for (const point of series?.points || []) {
+    const at = new Date(point.at).getTime();
+    const position = Math.max(0, Math.min(slots - 1,
+      Math.floor(((at - start) / width) * slots)));
+    if (!buckets[position] || at >= new Date(buckets[position].at).getTime()) {
+      buckets[position] = point;
+    }
+  }
+  const observed = buckets.filter(Boolean);
+  const healthy = observed.filter((point) => point.status === "healthy").length;
+  const coverage = Math.round((observed.length / slots) * 100);
+  const healthyShare = observed.length ? Math.round((healthy / observed.length) * 100) : 0;
+  return <div style={{ minWidth: 0 }}>
+    <div style={{ display: "flex", gap: 2, height: 10, marginTop: 6 }}>
+      {buckets.map((point, index) => <span key={index}
+        title={point
+          ? `${new Date(point.at).toLocaleString()} · ${point.status}${point.message ? ` · ${point.message}` : ""}`
+          : "No heartbeat sample in this interval"}
+        style={{ flex: 1, minWidth: 2, borderRadius: 1,
+          background: point ? (STATUS_COLOR[point.status] || C.dim) : C.line,
+          opacity: point ? 0.9 : 0.45 }} />)}
+    </div>
+    <div style={{ display: "flex", gap: 9, marginTop: 5,
+      color: C.dim, font: `400 8.5px ${MONO}` }}>
+      <span>{coverage}% sampled coverage</span>
+      <span>{healthyShare}% healthy samples</span>
+      <span>{series?.points?.length || 0} points</span>
+    </div>
+  </div>;
+}
+
+function FleetServerCard({ server, onRotate, historyByEntity, historyWindow }) {
+  const color = STATUS_COLOR[server.status] || C.dim;
+  const serverHistory = historyByEntity?.get(`server:${server.id}`);
+  return <div style={{ background: C.panel, border: `1px solid ${color}44`,
+    borderRadius: 4, minWidth: 0, overflow: "hidden" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "11px 13px",
+      background: `${color}08`, borderBottom: `1px solid ${C.line}` }}>
+      <span style={{ font: `500 12px ${MONO}`, color: C.text }}>{server.name}</span>
+      <span style={{ font: `400 9.5px ${MONO}`, color: C.dim }}>{server.uid}</span>
+      <div style={{ flex: 1 }} />
+      <StatusPill status={server.status} />
+    </div>
+    <div style={{ padding: 13 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))",
+        gap: 9, paddingBottom: 11 }}>
+        {[
+          ["environment", server.environment],
+          ["site", server.site],
+          ["host", server.hostname || server.address || "not reported"],
+          ["heartbeat", relativeTime(server.last_heartbeat_at)],
+        ].map(([key, value]) => <div key={key} style={{ minWidth: 0 }}>
+          <Label>{key}</Label>
+          <div title={String(value)} style={{ color: C.muted, font: `400 10.5px ${MONO}`,
+            marginTop: 5, overflow: "hidden", textOverflow: "ellipsis",
+            whiteSpace: "nowrap" }}>{value}</div>
+        </div>)}
+      </div>
+      <div style={{ display: "flex", gap: 14, color: C.dim, font: `400 9.5px ${MONO}`,
+        padding: "8px 0", borderTop: `1px solid rgba(34,48,71,.6)` }}>
+        <span>{[server.os_name, server.os_version].filter(Boolean).join(" ") || "OS unknown"}</span>
+        <span>{server.architecture || "arch unknown"}</span>
+        <span>{server.cpu_cores ? `${server.cpu_cores} CPU` : "CPU —"}</span>
+        <span>{formatBytes(server.memory_bytes)} RAM</span>
+      </div>
+      {historyByEntity && <div style={{ padding: "7px 0 10px",
+        borderTop: `1px solid rgba(34,48,71,.6)` }}>
+        <Label>server history</Label>
+        <FleetHistoryStrip series={serverHistory}
+          fromTime={historyWindow.from_time} toTime={historyWindow.to_time} />
+      </div>}
+      <div style={{ marginTop: 4 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1.25fr .8fr .7fr 1.2fr",
+          gap: 8, padding: "6px 0", borderBottom: `1px solid ${C.line}` }}>
+          {["agent", "type", "version", "status"].map((label) => <Label key={label}>{label}</Label>)}
+        </div>
+        {server.agents.length ? server.agents.map((agent) => <React.Fragment key={agent.id}>
+          <div style={{ display: "grid", gridTemplateColumns: "1.25fr .8fr .7fr 1.2fr",
+              gap: 8, alignItems: "center", padding: "7px 0",
+              borderBottom: historyByEntity ? "none" : `1px solid rgba(34,48,71,.45)` }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ font: `500 10.5px ${MONO}`, color: C.text,
+                overflow: "hidden", textOverflow: "ellipsis" }}>{agent.name}</div>
+              <div style={{ font: `400 9px ${MONO}`, color: C.dim }}>{agent.uid}</div>
+            </div>
+            <span style={{ font: `400 9.5px ${MONO}`, color: C.muted }}>{agent.kind}</span>
+            <span style={{ font: `400 9.5px ${MONO}`, color: C.dim }}>{agent.version || "—"}</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+              <StatusPill status={agent.status} />
+              <span title={agent.message || ""} style={{ color: C.dim, font: `400 8.5px ${MONO}`,
+                overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {relativeTime(agent.last_seen_at)}
+              </span>
+            </div>
+          </div>
+          {historyByEntity && <div style={{ padding: "0 0 8px",
+            borderBottom: `1px solid rgba(34,48,71,.45)` }}>
+            <FleetHistoryStrip series={historyByEntity.get(`agent:${agent.id}`)}
+              fromTime={historyWindow.from_time} toTime={historyWindow.to_time} />
+          </div>}
+        </React.Fragment>) : <div style={{ color: C.dim, font: `400 10px ${MONO}`, padding: "12px 0" }}>
+          No agents registered on this server.
+        </div>}
+      </div>
+      {(server.message || onRotate) && <div style={{ display: "flex", alignItems: "center",
+        gap: 10, marginTop: 10 }}>
+        <span style={{ color: server.status === "healthy" ? C.dim : color,
+          font: `400 9.5px/1.45 ${MONO}`, flex: 1 }}>{server.message || "Awaiting heartbeat."}</span>
+        {onRotate && <Btn onClick={() => onRotate(server)}>Rotate token</Btn>}
+      </div>}
+    </div>
+  </div>;
+}
+
+function OneShot() {
+  const [snapshot, setSnapshot] = useState(null);
+  const [history, setHistory] = useState(null);
+  const [feedback, setFeedback] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [rangePreset, setRangePreset] = useState("1h");
+  const [customFrom, setCustomFrom] = useState(() =>
+    localDateTimeValue(Date.now() - 6 * 60 * 60 * 1000));
+  const [customTo, setCustomTo] = useState(() => localDateTimeValue(Date.now()));
+  const [refreshSeconds, setRefreshSeconds] = useState(() => {
+    try {
+      const stored = Number(window.localStorage.getItem("sreagent.one-shot.refresh"));
+      return ONE_SHOT_REFRESH.some(([seconds]) => seconds === stored) ? stored : 30;
+    } catch { return 30; }
+  });
+  const load = async (showLoading = true) => {
+    if (showLoading) setLoading(true);
+    try {
+      const range = oneShotRange(rangePreset, customFrom, customTo);
+      const params = new URLSearchParams({
+        from: range.start.toISOString(),
+        to: range.end.toISOString(),
+        max_points: "240",
+      });
+      const [nextSnapshot, nextHistory] = await Promise.all([
+        apiFetch("/fleet/snapshot"),
+        apiFetch(`/fleet/history?${params.toString()}`),
+      ]);
+      setSnapshot(nextSnapshot);
+      setHistory(nextHistory);
+      setFeedback("");
+    } catch (error) {
+      setHistory(null);
+      setFeedback(error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    load(true);
+    if (!refreshSeconds) return undefined;
+    const timer = window.setInterval(() => load(false), refreshSeconds * 1000);
+    return () => window.clearInterval(timer);
+  }, [rangePreset, customFrom, customTo, refreshSeconds]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("sreagent.one-shot.refresh", String(refreshSeconds));
+    } catch { /* optional preference */ }
+  }, [refreshSeconds]);
+  const summary = snapshot?.summary || {};
+  const fleetColor = !summary.servers ? C.dim
+    : (summary.health_percent || 0) >= 95
+      ? C.mint : (summary.health_percent || 0) >= 70 ? C.gold : C.rose;
+  const stats = [
+    ["Fleet health", `${summary.health_percent || 0}%`, fleetColor,
+      `${summary.healthy_servers || 0}/${summary.servers || 0} servers healthy`],
+    ["Servers", summary.servers || 0,
+      summary.offline_servers ? C.rose : C.ice,
+      `${summary.offline_servers || 0} offline · ${summary.attention_servers || 0} attention`],
+    ["Agents", summary.agents || 0,
+      summary.attention_agents ? C.gold : C.mint,
+      `${summary.healthy_agents || 0} healthy · ${summary.attention_agents || 0} attention`],
+    ["History", history ? `${history.series.length} series` : "—", C.violet,
+      history
+        ? `${history.resolution_seconds}s resolution · ${history.retention_days}d retained`
+        : "loading selected range"],
+  ];
+  const ordered = [...(snapshot?.servers || [])].sort((a, b) => {
+    const rank = { unhealthy: 0, offline: 1, degraded: 2, unknown: 3, healthy: 4, disabled: 5 };
+    return rank[a.status] - rank[b.status] || a.name.localeCompare(b.name);
+  });
+  const historyByEntity = useMemo(() => new Map((history?.series || [])
+    .map((series) => [`${series.entity_type}:${series.entity_id}`, series])), [history]);
+  const selectedRange = (() => {
+    try { return oneShotRange(rangePreset, customFrom, customTo); }
+    catch { return null; }
+  })();
+  return <div style={{ display: "grid", gap: 10 }}>
+    <div style={{ display: "flex", alignItems: "end", gap: 9, flexWrap: "wrap",
+      padding: 10, background: C.panel, border: `1px solid ${C.line}`, borderRadius: 4 }}>
+      <Field label="time range"><SelectInput value={rangePreset}
+        onChange={(event) => setRangePreset(event.target.value)}
+        style={{ width: 170, padding: "7px 9px" }}>
+        {ONE_SHOT_RANGES.map(([key, label]) =>
+          <option key={key} value={key}>{label}</option>)}
+      </SelectInput></Field>
+      {rangePreset === "custom" && <>
+        <Field label="from"><TextInput type="datetime-local" value={customFrom}
+          onChange={(event) => setCustomFrom(event.target.value)}
+          style={{ width: 205, padding: "7px 9px" }} /></Field>
+        <Field label="to"><TextInput type="datetime-local" value={customTo}
+          onChange={(event) => setCustomTo(event.target.value)}
+          style={{ width: 205, padding: "7px 9px" }} /></Field>
+      </>}
+      <Field label="auto refresh"><SelectInput value={refreshSeconds}
+        onChange={(event) => setRefreshSeconds(Number(event.target.value))}
+        style={{ width: 105, padding: "7px 9px" }}>
+        {ONE_SHOT_REFRESH.map(([seconds, label]) =>
+          <option key={seconds} value={seconds}>{label}</option>)}
+      </SelectInput></Field>
+      <div style={{ color: C.dim, font: `400 9.5px/1.5 ${MONO}`,
+        paddingBottom: 2, minWidth: 180, flex: 1 }}>
+        {selectedRange?.label || "Invalid custom range"}
+        {snapshot && ` · live offline threshold ${snapshot.stale_after_seconds}s`}
+      </div>
+      <Btn onClick={() => load(true)} disabled={loading}>
+        {loading ? "Refreshing…" : "Refresh now"}
+      </Btn>
+    </div>
+    <Feedback value={feedback} />
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(210px,1fr))", gap: 10 }}>
+      {stats.map(([label, value, color, detail]) => <Panel key={label} pad={12}>
+        <Label>{label}</Label>
+        <div style={{ font: `500 25px ${MONO}`, color, marginTop: 8 }}>{value}</div>
+        <div style={{ font: `400 9.5px ${MONO}`, color: C.dim, marginTop: 6 }}>{detail}</div>
+      </Panel>)}
+    </div>
+    {ordered.length ? <div style={{ display: "grid",
+      gridTemplateColumns: "repeat(auto-fit,minmax(560px,1fr))", gap: 10 }}>
+      {ordered.map((server) => <FleetServerCard key={server.id} server={server}
+        historyByEntity={history ? historyByEntity : null} historyWindow={history || {
+          from_time: selectedRange?.start, to_time: selectedRange?.end,
+        }} />)}
+    </div> : <Panel title="No registered servers" ds="pg"
+      note="An empty fleet is explicit: telemetry connections alone do not prove that an expected server is alive.">
+      <div style={{ color: C.muted, font: `400 11px/1.6 ${MONO}` }}>
+        Ask an administrator to open the Servers tab, register the first host, and deploy its enrollment token.
+      </div>
+    </Panel>}
+  </div>;
+}
+
+function Servers() {
+  const [snapshot, setSnapshot] = useState(null);
+  const [feedback, setFeedback] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [enrollment, setEnrollment] = useState(null);
+  const [form, setForm] = useState({
+    uid: "", name: "", hostname: "", address: "", environment: "production",
+    site: "dc1", os_name: "Linux", os_version: "", architecture: "x86_64",
+    cpu_cores: "", memory_gib: "", description: "", labels: "{}",
+    agents: defaultAgentInventory(),
+  });
+  const load = async () => {
+    try { setSnapshot(await apiFetch("/fleet/snapshot")); }
+    catch (error) { setFeedback(error.message); }
+  };
+  useEffect(() => { load(); }, []);
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const updateAgent = (index, key, value) => setForm((current) => ({
+    ...current,
+    agents: current.agents.map((agent, position) =>
+      position === index ? { ...agent, [key]: value } : agent),
+  }));
+  const removeAgent = (index) => setForm((current) => ({
+    ...current, agents: current.agents.filter((_, position) => position !== index),
+  }));
+  const addAgent = () => setForm((current) => ({
+    ...current,
+    agents: [...current.agents, { uid: "", name: "", kind: "collector",
+      version: "", endpoint: "", capabilities: "" }],
+  }));
+  const save = async () => {
+    setSaving(true); setFeedback("");
+    try {
+      let labels;
+      try { labels = JSON.parse(form.labels || "{}"); }
+      catch { throw new Error("Labels must be a valid JSON object."); }
+      if (!labels || Array.isArray(labels) || typeof labels !== "object") {
+        throw new Error("Labels must be a JSON object.");
+      }
+      const result = await apiFetch("/admin/servers", {
+        method: "POST",
+        body: JSON.stringify({
+          uid: form.uid, name: form.name, hostname: form.hostname || null,
+          address: form.address || null, environment: form.environment, site: form.site,
+          os_name: form.os_name || null, os_version: form.os_version || null,
+          architecture: form.architecture || null,
+          cpu_cores: form.cpu_cores ? Number(form.cpu_cores) : null,
+          memory_bytes: form.memory_gib
+            ? Math.round(Number(form.memory_gib) * (1024 ** 3)) : null,
+          description: form.description, labels,
+          agents: form.agents.filter((agent) => agent.uid && agent.name).map((agent) => ({
+            uid: agent.uid, name: agent.name, kind: agent.kind,
+            version: agent.version || null, endpoint: agent.endpoint || null,
+            capabilities: agent.capabilities.split(",").map((item) => item.trim()).filter(Boolean),
+          })),
+        }),
+      });
+      setEnrollment(result);
+      setFeedback(`Server ${result.server.uid} registered.`);
+      setForm((current) => ({ ...current, uid: "", name: "", hostname: "", address: "" }));
+      await load();
+    } catch (error) {
+      setFeedback(error.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const rotate = async (server) => {
+    if (!window.confirm(
+      `Rotate the enrollment token for ${server.uid}? The current target will stop reporting until its environment is updated.`
+    )) return;
+    setFeedback("");
+    try {
+      const result = await apiFetch(`/admin/servers/${server.id}/rotate-token`, { method: "POST" });
+      setEnrollment(result);
+      setFeedback(`Enrollment token rotated for ${server.uid}.`);
+      await load();
+    } catch (error) { setFeedback(error.message); }
+  };
+  const rawHost = window.location.hostname || "sreagent.internal";
+  const host = rawHost.includes(":") ? `[${rawHost}]` : rawHost;
+  const agentProbes = enrollment ? JSON.stringify(enrollment.server.agents
+    .filter((agent) => agent.endpoint)
+    .map((agent) => ({
+      uid: agent.uid, name: agent.name, kind: agent.kind, endpoint: agent.endpoint,
+    }))).replace(/'/g, "\\'") : "";
+  const environmentText = enrollment ? `TARGET_ID=${enrollment.server.uid}
+TARGET_ENVIRONMENT=${enrollment.server.environment}
+TARGET_SITE=${enrollment.server.site}
+TARGET_HOSTNAME=${enrollment.server.hostname || ""}
+TARGET_ADDRESS=${enrollment.server.address || ""}
+SREAGENT_TENANT_ID=${enrollment.tenant_id}
+SREAGENT_CONTROL_PLANE_URL=${window.location.origin}/api/v1
+SREAGENT_ENROLLMENT_TOKEN=${enrollment.enrollment_token}
+SREAGENT_AGENT_PROBES='${agentProbes}'
+SREAGENT_PROMETHEUS_REMOTE_WRITE_URL=http://${host}:9090/api/v1/write
+SREAGENT_LOKI_PUSH_URL=http://${host}:3100/loki/api/v1/push
+SREAGENT_OTLP_HTTP_ENDPOINT=http://${host}:4318` : "";
+  const copyEnvironment = async () => {
+    try {
+      await navigator.clipboard.writeText(environmentText);
+      setFeedback("Server environment copied.");
+    } catch {
+      setFeedback("Clipboard access failed; select and copy the generated values.");
+    }
+  };
+  return <div style={{ display: "grid", gap: 10 }}>
+    <Panel title="Register new server" ds="pg"
+      right={<span style={{ font: `400 9.5px ${MONO}`, color: C.dim }}>
+        inventory + secure heartbeat</span>}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr 1fr 1fr 1fr 1fr", gap: 9 }}>
+        <Field label="server UID"><TextInput value={form.uid} placeholder="prod-app-01"
+          onChange={(event) => set("uid", event.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ""))} /></Field>
+        <Field label="display name"><TextInput value={form.name} placeholder="Production App 01"
+          onChange={(event) => set("name", event.target.value)} /></Field>
+        <Field label="hostname"><TextInput value={form.hostname} placeholder="app01"
+          onChange={(event) => set("hostname", event.target.value)} /></Field>
+        <Field label="address"><TextInput value={form.address} placeholder="10.0.1.20"
+          onChange={(event) => set("address", event.target.value)} /></Field>
+        <Field label="environment"><TextInput value={form.environment}
+          onChange={(event) => set("environment", event.target.value)} /></Field>
+        <Field label="site"><TextInput value={form.site}
+          onChange={(event) => set("site", event.target.value)} /></Field>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr .8fr .8fr .6fr .7fr 1.5fr", gap: 9,
+        marginTop: 10 }}>
+        <Field label="operating system"><TextInput value={form.os_name}
+          onChange={(event) => set("os_name", event.target.value)} /></Field>
+        <Field label="OS version"><TextInput value={form.os_version}
+          onChange={(event) => set("os_version", event.target.value)} /></Field>
+        <Field label="architecture"><TextInput value={form.architecture}
+          onChange={(event) => set("architecture", event.target.value)} /></Field>
+        <Field label="CPU cores"><TextInput type="number" value={form.cpu_cores}
+          onChange={(event) => set("cpu_cores", event.target.value)} /></Field>
+        <Field label="memory GiB"><TextInput type="number" value={form.memory_gib}
+          onChange={(event) => set("memory_gib", event.target.value)} /></Field>
+        <Field label="labels JSON"><TextInput value={form.labels}
+          onChange={(event) => set("labels", event.target.value)} /></Field>
+      </div>
+      <Field label="description"><TextInput value={form.description}
+        placeholder="Purpose, owner, maintenance notes…"
+        onChange={(event) => set("description", event.target.value)}
+        style={{ marginTop: 5 }} /></Field>
+      <div style={{ display: "flex", alignItems: "center", margin: "13px 0 7px" }}>
+        <Label>Agents installed on this server</Label>
+        <div style={{ flex: 1 }} />
+        <Btn onClick={addAgent}>Add agent</Btn>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr .8fr .7fr 1.6fr 1.2fr 28px",
+        gap: 7, paddingBottom: 6 }}>
+        {["UID","name","type","version","health endpoint","capabilities",""].map((label, index) =>
+          <Label key={`${label}-${index}`}>{label}</Label>)}
+      </div>
+      {form.agents.map((agent, index) => <div key={index}
+        style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr .8fr .7fr 1.6fr 1.2fr 28px",
+          gap: 7, marginBottom: 7 }}>
+        {["uid","name","kind","version","endpoint","capabilities"].map((key) =>
+          <TextInput key={key} value={agent[key]}
+            onChange={(event) => updateAgent(index, key, key === "uid"
+              ? event.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "")
+              : event.target.value)} style={{ padding: "7px 8px", fontSize: 10 }} />)}
+        <button title="Remove agent" onClick={() => removeAgent(index)}
+          style={{ border: `1px solid ${C.line}`, background: "transparent", color: C.rose,
+            borderRadius: 3, cursor: "pointer" }}>×</button>
+      </div>)}
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10 }}>
+        <span style={{ color: C.dim, font: `400 9.5px/1.5 ${MONO}` }}>
+          The enrollment token is stored only as a hash and is shown once.
+        </span>
+        <Btn kind="primary" disabled={saving || !form.uid || !form.name}
+          onClick={save} style={{ marginLeft: "auto" }}>
+          {saving ? "Registering…" : "Register server"}
+        </Btn>
+      </div>
+    </Panel>
+    <Feedback value={feedback} />
+    {enrollment && <Panel title="Enrollment environment" ds="pg"
+      right={<span style={{ color: C.gold, font: `500 9px ${MONO}` }}>SHOWN ONCE</span>}
+      note="Save this as deploy/target-runtime/.env on the registered server, then run docker compose up -d --build (or docker-compose up -d --build). Replace localhost with a private address reachable from the target.">
+      <TextArea readOnly value={environmentText} style={{ minHeight: 225, color: C.mint }} />
+      <div style={{ display: "flex", marginTop: 9 }}>
+        <Btn onClick={() => setEnrollment(null)}>Dismiss</Btn>
+        <Btn kind="primary" onClick={copyEnvironment} style={{ marginLeft: "auto" }}>
+          Copy environment
+        </Btn>
+      </div>
+    </Panel>}
+    <Panel title="Registered servers" ds="pg"
+      right={<span style={{ color: C.muted, font: `400 9.5px ${MONO}` }}>
+        {snapshot?.servers?.length || 0} total</span>}>
+      {snapshot?.servers?.length ? <div style={{ display: "grid",
+        gridTemplateColumns: "repeat(auto-fit,minmax(560px,1fr))", gap: 10 }}>
+        {snapshot.servers.map((server) => <FleetServerCard key={server.id}
+          server={server} onRotate={rotate} />)}
+      </div> : <div style={{ color: C.dim, font: `400 10.5px ${MONO}` }}>
+        No servers registered yet.
+      </div>}
+    </Panel>
+  </div>;
+}
+
+function SetupPanel({ openSection, openView }) {
   const [status, setStatus] = useState(null);
   const [feedback, setFeedback] = useState("");
-  const [target, setTarget] = useState({
-    id: "prod-app-01", environment: "production", site: "dc1",
-    host: window.location.hostname || "sreagent.internal", tenant: "main",
-  });
   const load = async () => {
     try { setStatus(await apiFetch("/admin/setup")); }
     catch (error) { setFeedback(error.message); }
@@ -1686,22 +2257,6 @@ function SetupPanel({ openSection }) {
     const timer = window.setInterval(load, 15000);
     return () => window.clearInterval(timer);
   }, []);
-  const update = (key, value) => setTarget((current) => ({ ...current, [key]: value }));
-  const targetEnv = `TARGET_ID=${target.id}
-TARGET_ENVIRONMENT=${target.environment}
-TARGET_SITE=${target.site}
-SREAGENT_TENANT_ID=${target.tenant}
-SREAGENT_PROMETHEUS_REMOTE_WRITE_URL=http://${target.host}:9090/api/v1/write
-SREAGENT_LOKI_PUSH_URL=http://${target.host}:3100/loki/api/v1/push
-SREAGENT_OTLP_HTTP_ENDPOINT=http://${target.host}:4318`;
-  const copyTarget = async () => {
-    try {
-      await navigator.clipboard.writeText(targetEnv);
-      setFeedback("Target-runtime environment copied.");
-    } catch {
-      setFeedback("Clipboard access failed; select and copy the generated values.");
-    }
-  };
   const steps = [
     ["owner", "Owner account", "access", "Created by the first-run wizard"],
     ["model_provider", "LLM provider", "model", "Custom /v1 URL, model, API key, and test"],
@@ -1712,6 +2267,7 @@ SREAGENT_OTLP_HTTP_ENDPOINT=http://${target.host}:4318`;
     ["alert_webhook", "Alert ingestion", "alerting", "Bundled token and webhook path"],
     ["notification_channel", "Notification channel", "alerting", "HTTP, Slack-compatible, or another webhook"],
     ["alert_route", "Alert route", "alerting", "Matchers and channel routing"],
+    ["server", "Registered server", "servers", "Inventory, agents, and secure heartbeat enrollment"],
   ];
   const complete = steps.filter(([key]) => status?.steps?.[key]).length;
 
@@ -1723,7 +2279,8 @@ SREAGENT_OTLP_HTTP_ENDPOINT=http://${target.host}:4318`;
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: 8 }}>
         {steps.map(([key, title, section, detail]) => {
           const done = status?.steps?.[key] === true;
-          return <button key={key} onClick={() => openSection(section)}
+          return <button key={key} onClick={() => section === "servers"
+            ? openView("servers") : openSection(section)}
             style={{ textAlign: "left", padding: 11, background: "#0A1018",
               border: `1px solid ${done ? C.mint + "55" : C.line}`, borderRadius: 3,
               color: C.text, cursor: "pointer" }}>
@@ -1739,66 +2296,187 @@ SREAGENT_OTLP_HTTP_ENDPOINT=http://${target.host}:4318`;
       </div>
     </Panel>
     <Feedback value={feedback} />
-    <Panel title="Target-runtime generator" ds="pg"
-      note="Run the collector bundle on each Docker host. Use private networking or an authenticated TLS ingress; never publish raw ingest ports to the internet.">
-      <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr 1.5fr .7fr", gap: 10 }}>
-        <Field label="target ID"><TextInput value={target.id}
-          onChange={(event) => update("id", event.target.value)} /></Field>
-        <Field label="environment"><TextInput value={target.environment}
-          onChange={(event) => update("environment", event.target.value)} /></Field>
-        <Field label="site"><TextInput value={target.site}
-          onChange={(event) => update("site", event.target.value)} /></Field>
-        <Field label="central private host/IP"><TextInput value={target.host}
-          onChange={(event) => update("host", event.target.value)} /></Field>
-        <Field label="tenant"><TextInput value={target.tenant}
-          onChange={(event) => update("tenant", event.target.value)} /></Field>
-      </div>
-      <TextArea readOnly value={targetEnv} style={{ minHeight: 160, marginTop: 11, color: C.mint }} />
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10 }}>
-        <code style={{ color: C.muted, font: `400 10px ${MONO}` }}>
-          cd deploy/target-runtime &amp;&amp; docker compose up -d
-          {" "}(or docker-compose up -d)
-        </code>
-        <Btn kind="primary" onClick={copyTarget} style={{ marginLeft: "auto" }}>Copy environment</Btn>
-      </div>
-      <div style={{ color: C.gold, font: `400 10.5px/1.55 ${SANS}`, marginTop: 10 }}>
-        Remote targets also require the central ingest ports to listen on a private interface.
-        Set <code style={{ color: C.text }}>OBSERVABILITY_BIND_ADDRESS</code> at deployment level;
-        network binding and firewall policy cannot safely be changed by a web application.
+    <Panel title="Server enrollment" ds="pg"
+      note="Server inventory, installed agents, enrollment tokens, and generated target-runtime settings now have one authoritative workflow.">
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <div style={{ color: C.muted, font: `400 10.5px/1.6 ${SANS}`, flex: 1 }}>
+          Register each host in Servers, copy its one-time enrollment environment,
+          and deploy the collector bundle. Its heartbeat will then appear in One Shot.
+        </div>
+        <Btn kind="primary" onClick={() => openView("servers")}>Open Servers</Btn>
       </div>
     </Panel>
   </div>;
 }
 
 function AccessPanel({ user }) {
-  return <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-    <Panel title="Current principal" ds="pg">
-      {[["login", user.login], ["organisation", user.org?.slug || "main"],
-        ["role", user.role], ["teams", (user.teams || []).join(", ") || "none"]].map(([key, value]) =>
-        <div key={key} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0",
-          borderBottom: `1px solid rgba(34,48,71,.5)` }}>
-          <span style={{ font: `400 10.5px ${MONO}`, color: C.dim }}>{key}</span>
-          <span style={{ font: `500 11px ${MONO}`, color: C.text }}>{value}</span>
-        </div>)}
+  const blank = {
+    login: "", name: "", email: "", password: "", confirm: "", role: "viewer",
+  };
+  const [users, setUsers] = useState([]);
+  const [form, setForm] = useState(blank);
+  const [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState("");
+  const load = async () => {
+    try { setUsers(await apiFetch("/admin/users")); }
+    catch (error) { setFeedback(error.message); }
+  };
+  useEffect(() => { load(); }, []);
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const create = async () => {
+    if (form.password.length < 12) {
+      setFeedback("Passwords must contain at least 12 characters.");
+      return;
+    }
+    if (form.password !== form.confirm) {
+      setFeedback("The passwords do not match.");
+      return;
+    }
+    setBusy("create"); setFeedback("");
+    try {
+      const created = await apiFetch("/admin/users", {
+        method: "POST",
+        body: JSON.stringify({
+          login: form.login, name: form.name, email: form.email || null,
+          password: form.password, role: form.role,
+        }),
+      });
+      setUsers((current) => [...current, created]);
+      setForm(blank);
+      setFeedback(`User ${created.login} created with the ${created.role} role.`);
+    } catch (error) {
+      setFeedback(error.message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const update = async (item, patch) => {
+    setBusy(item.id); setFeedback("");
+    try {
+      const updated = await apiFetch(`/admin/users/${item.id}`, {
+        method: "PATCH", body: JSON.stringify(patch),
+      });
+      setUsers((current) => current.map((candidate) =>
+        candidate.id === updated.id ? updated : candidate));
+      setFeedback(`User ${updated.login} updated.`);
+    } catch (error) {
+      setFeedback(error.message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const roles = user.role === "Owner"
+    ? ["viewer", "editor", "admin", "owner"] : ["viewer", "editor", "admin"];
+  return <div style={{ display: "grid", gap: 10 }}>
+    <Panel title="Add user" ds="pg"
+      note="Passwords are hashed with Argon2id. Only an Owner can create another Owner.">
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr 1.4fr .8fr 1.2fr 1.2fr",
+        gap: 9 }}>
+        <Field label="login"><TextInput value={form.login} placeholder="sre.operator"
+          autoComplete="off" onChange={(event) => set("login", event.target.value)} /></Field>
+        <Field label="display name"><TextInput value={form.name} placeholder="SRE Operator"
+          onChange={(event) => set("name", event.target.value)} /></Field>
+        <Field label="email"><TextInput type="email" value={form.email}
+          placeholder="operator@example.com"
+          onChange={(event) => set("email", event.target.value)} /></Field>
+        <Field label="role"><SelectInput value={form.role}
+          onChange={(event) => set("role", event.target.value)}>
+          {roles.map((role) => <option key={role} value={role}>{role}</option>)}
+        </SelectInput></Field>
+        <Field label="initial password"><TextInput type="password" value={form.password}
+          autoComplete="new-password"
+          onChange={(event) => set("password", event.target.value)} /></Field>
+        <Field label="confirm password"><TextInput type="password" value={form.confirm}
+          autoComplete="new-password"
+          onChange={(event) => set("confirm", event.target.value)}
+          onKeyDown={(event) => event.key === "Enter" && create()} /></Field>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 11 }}>
+        <span style={{ color: C.dim, font: `400 9.5px ${MONO}` }}>
+          The user can sign in immediately after creation.
+        </span>
+        <Btn kind="primary" onClick={create}
+          disabled={busy === "create" || !form.login || !form.name || !form.password}
+          style={{ marginLeft: "auto" }}>
+          {busy === "create" ? "Creating…" : "Create user"}
+        </Btn>
+      </div>
     </Panel>
-    <Panel title="Permission boundaries" ds="pg"
-      note="The server re-checks these permissions on every request; hiding a button is only a usability aid.">
-      <pre style={{ font: `400 10px/1.8 ${MONO}`, color: C.mint, margin: 0 }}>{`viewer  → dashboards read · alerts read
+    <Feedback value={feedback} />
+    <Panel title="Organisation users" ds="pg"
+      right={<span style={{ color: C.muted, font: `400 9.5px ${MONO}` }}>
+        {users.filter((item) => !item.disabled).length} active · {users.length} total</span>}
+      note="Role and account state are enforced by the API on every request. Disabling a user revokes active sessions.">
+      <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1.2fr 1.4fr .8fr .8fr .8fr",
+        gap: 9, paddingBottom: 7, borderBottom: `1px solid ${C.line}` }}>
+        {["user","login","email","last seen","role","account"].map((label) =>
+          <Label key={label}>{label}</Label>)}
+      </div>
+      {users.map((item) => <div key={item.id} style={{ display: "grid",
+        gridTemplateColumns: "1.3fr 1.2fr 1.4fr .8fr .8fr .8fr", gap: 9,
+        alignItems: "center", padding: "8px 0",
+        borderBottom: `1px solid rgba(34,48,71,.5)` }}>
+        <div>
+          <div style={{ font: `500 10.5px ${MONO}`, color: item.disabled ? C.dim : C.text }}>
+            {item.name}{item.is_self ? " · you" : ""}
+          </div>
+          <div style={{ font: `400 9px ${MONO}`, color: C.dim }}>
+            created {new Date(item.created_at).toLocaleDateString()}
+          </div>
+        </div>
+        <span style={{ font: `400 10px ${MONO}`, color: C.muted }}>{item.login}</span>
+        <span style={{ font: `400 10px ${MONO}`, color: C.dim,
+          overflow: "hidden", textOverflow: "ellipsis" }}>{item.email || "—"}</span>
+        <span style={{ font: `400 9.5px ${MONO}`, color: C.dim }}>
+          {relativeTime(item.last_seen_at)}</span>
+        <SelectInput value={item.role}
+          disabled={item.is_self || (item.role === "owner" && user.role !== "Owner") || busy === item.id}
+          onChange={(event) => update(item, { role: event.target.value })}
+          style={{ padding: "6px 7px", fontSize: 10 }}>
+          {roles.map((role) => <option key={role} value={role}>{role}</option>)}
+          {!roles.includes(item.role) && <option value={item.role}>{item.role}</option>}
+        </SelectInput>
+        <Btn disabled={item.is_self || (item.role === "owner" && user.role !== "Owner") || busy === item.id}
+          onClick={() => {
+            if (!item.disabled && !window.confirm(
+              `Disable ${item.login}? Their active sessions will be revoked immediately.`
+            )) return;
+            update(item, { disabled: !item.disabled });
+          }}
+          style={{ color: item.disabled ? C.mint : C.rose }}>
+          {busy === item.id ? "Saving…" : item.disabled ? "Enable" : "Disable"}
+        </Btn>
+      </div>)}
+    </Panel>
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+      <Panel title="Current principal" ds="pg">
+        {[["login", user.login], ["organisation", user.org?.slug || "main"],
+          ["role", user.role], ["teams", (user.teams || []).join(", ") || "none"]].map(([key, value]) =>
+          <div key={key} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0",
+            borderBottom: `1px solid rgba(34,48,71,.5)` }}>
+            <span style={{ font: `400 10.5px ${MONO}`, color: C.dim }}>{key}</span>
+            <span style={{ font: `500 11px ${MONO}`, color: C.text }}>{value}</span>
+          </div>)}
+      </Panel>
+      <Panel title="Permission boundaries" ds="pg"
+        note="The server re-checks these permissions on every request; hiding a button is only a usability aid.">
+        <pre style={{ font: `400 10px/1.8 ${MONO}`, color: C.mint, margin: 0 }}>{`viewer  → dashboards · alerts · One Shot read
 editor  → acknowledge · silence · incidents write
-admin   → connections · LLM · alert routes
-owner   → admin rights plus organisation ownership`}</pre>
-    </Panel>
+admin   → users · servers · connections · LLM
+owner   → admin rights plus Owner management`}</pre>
+      </Panel>
+    </div>
   </div>;
 }
 
-function Admin({ user }) {
+function Admin({ user, onNavigate }) {
   const [section, setSection] = useState("setup");
   const tabs = [
     ["setup", "Setup"],
     ["connections", "Connections"],
     ["alerting", "Alert management"],
     ["model", "LLM provider"],
-    ["access", "Access"],
+    ["access", "Users & access"],
   ];
   return <div style={{ display: "grid", gap: 10 }}>
     <div style={{ display: "flex", gap: 5, padding: 4, background: C.panel,
@@ -1809,7 +2487,7 @@ function Admin({ user }) {
           color: section === id ? C.text : C.muted, borderRadius: 3, padding: "7px 12px",
           font: `500 10.5px ${MONO}`, cursor: "pointer" }}>{label}</button>)}
     </div>
-    {section === "setup" && <SetupPanel openSection={setSection} />}
+    {section === "setup" && <SetupPanel openSection={setSection} openView={onNavigate} />}
     {section === "connections" && <ConnectionsPanel />}
     {section === "alerting" && <AlertManagementPanel user={user} />}
     {section === "model" && <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
@@ -1826,8 +2504,20 @@ export default function SREAgentConsole() {
   const [view, setView] = useState("command");
   const [svc, setSvc] = useState("checkout");
   const [menu, setMenu] = useState(false);
+  const [askOpen, setAskOpen] = useState(() => {
+    try { return window.localStorage.getItem("sreagent.ask") !== "closed"; }
+    catch { return true; }
+  });
 
   const can = (needed) => ROLE_RANK[role] >= ROLE_RANK[needed];
+  const closeAsk = () => {
+    setAskOpen(false);
+    try { window.localStorage.setItem("sreagent.ask", "closed"); } catch { /* optional preference */ }
+  };
+  const openAsk = () => {
+    setAskOpen(true);
+    try { window.localStorage.setItem("sreagent.ask", "open"); } catch { /* optional preference */ }
+  };
 
   useEffect(() => {
     apiFetch("/auth/bootstrap").then((bootstrap) => {
@@ -1843,7 +2533,9 @@ export default function SREAgentConsole() {
       }).catch(() => setUser(null));
     }).catch(() => setUser(null));
   }, []);
-  useEffect(() => { if (view === "admin" && !can("Admin")) setView("command"); }, [role, view]);
+  useEffect(() => {
+    if (["admin", "servers"].includes(view) && !can("Admin")) setView("command");
+  }, [role, view]);
 
   const css = (
     <style>{`
@@ -1873,9 +2565,13 @@ export default function SREAgentConsole() {
 
   const NAV = [
     { id: "command", label: "Command", sub: "fleet & budgets" },
+    { id: "one-shot", label: "One Shot", sub: "all servers & agents" },
     { id: "watch", label: "Watch", sub: "service signals" },
     { id: "alerts", label: "Alerts", sub: "firing & on-call" },
-    ...(can("Admin") ? [{ id: "admin", label: "Admin", sub: "access & sources" }] : []),
+    ...(can("Admin") ? [
+      { id: "servers", label: "Servers", sub: "inventory & enrollment" },
+      { id: "admin", label: "Admin", sub: "users, access & sources" },
+    ] : []),
   ];
   const active = NAV.find((n) => n.id === view) || NAV[0];
 
@@ -1908,6 +2604,12 @@ export default function SREAgentConsole() {
           ))}
         </div>
         <div style={{ flex: 1 }} />
+        {!askOpen && <button onClick={openAsk}
+          style={{ background: `${C.ice}12`, border: `1px solid ${C.ice}55`,
+            color: C.ice, font: `500 10.5px ${MONO}`, padding: "5px 9px",
+            borderRadius: 3, cursor: "pointer" }}>
+          Ask {PRODUCT_NAME}
+        </button>}
         {ALERTS.filter((a) => a.sev === "page").length > 0 && (
           <span onClick={() => setView("alerts")} style={{ display: "flex", alignItems: "center", gap: 6,
             font: `500 10.5px ${MONO}`, color: C.rose, cursor: "pointer",
@@ -1966,22 +2668,30 @@ export default function SREAgentConsole() {
         </div>
       </div>
 
+      {askOpen && <GlobalAsk can={can} context={active.label} onClose={closeAsk} />}
+
       {/* view header */}
       <div style={{ display: "flex", alignItems: "baseline", gap: 12, padding: "13px 16px 0" }}>
         <span style={{ font: `500 17px ${MONO}`, letterSpacing: "-0.01em" }}>{active.label}</span>
         <span style={{ font: `400 11px ${MONO}`, color: C.dim }}>{active.sub}</span>
         <div style={{ flex: 1 }} />
         <span style={{ font: `400 10.5px ${MONO}`, color: C.dim }}>
-          {view === "command" ? "last 30d" : view === "alerts" ? "last 24h" : "last 6h · 30s refresh"}
+          {view === "command" ? "last 30d"
+            : view === "alerts" ? "last 24h"
+            : view === "one-shot" ? "configurable range · refresh"
+            : view === "servers" ? "live inventory"
+            : "last 6h · 30s refresh"}
         </span>
       </div>
 
       <div style={{ flex: 1, overflowY: "auto", padding: 16, minHeight: 0 }}>
         <div key={view} style={{ animation: "sreIn .22s ease both" }}>
           {view === "command" && <Command />}
+          {view === "one-shot" && <OneShot />}
           {view === "watch" && <Watch svcName={svc} setSvc={setSvc} can={can} />}
           {view === "alerts" && <Alerts can={can} />}
-          {view === "admin" && <Admin user={user} />}
+          {view === "servers" && <Servers />}
+          {view === "admin" && <Admin user={user} onNavigate={setView} />}
         </div>
       </div>
     </div>

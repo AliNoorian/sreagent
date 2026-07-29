@@ -35,6 +35,12 @@ jobs:
           PYTHONPATH=services/api \
             python -m compileall -q services/api/app
 
+      - name: Validate target fleet agent
+        run: |
+          python -m unittest discover -s services/fleet-agent/tests -v
+          python -m compileall -q services/fleet-agent
+          docker build -t sreagent-fleet-agent-ci services/fleet-agent
+
       - name: Validate SLO ruler
         run: |
           python -m pip install --disable-pip-version-check \
@@ -110,6 +116,66 @@ jobs:
           curl -fsS -b /tmp/sreagent-cookies \
             http://127.0.0.1:8080/v1/admin/setup \
             | python -c 'import json,sys; data=json.load(sys.stdin); assert data["steps"]["owner"]'
+          csrf="$(
+            awk '$6 == "sreagent_csrf" { print $7 }' /tmp/sreagent-cookies \
+              | tail -n 1
+          )"
+          test -n "$csrf"
+          curl -fsS -b /tmp/sreagent-cookies \
+            -H "X-CSRF-Token: $csrf" \
+            -H 'Content-Type: application/json' \
+            --data '{
+              "login":"ci-viewer",
+              "name":"CI Viewer",
+              "email":"ci-viewer@example.com",
+              "password":"ci-viewer-password-42",
+              "role":"viewer"
+            }' \
+            http://127.0.0.1:8080/v1/admin/users >/dev/null
+          enrollment="$(
+            curl -fsS -b /tmp/sreagent-cookies \
+              -H "X-CSRF-Token: $csrf" \
+              -H 'Content-Type: application/json' \
+              --data '{
+                "uid":"ci-server",
+                "name":"CI Server",
+                "environment":"test",
+                "site":"actions",
+                "agents":[{
+                  "uid":"ci-agent",
+                  "name":"CI Agent",
+                  "kind":"collector",
+                  "endpoint":"http://ci-agent:9000/health"
+                }]
+              }' \
+              http://127.0.0.1:8080/v1/admin/servers
+          )"
+          fleet_token="$(
+            printf '%s' "$enrollment" \
+              | python -c 'import json,sys; print(json.load(sys.stdin)["enrollment_token"])'
+          )"
+          curl -fsS \
+            -H "Authorization: Bearer $fleet_token" \
+            -H 'Content-Type: application/json' \
+            --data '{
+              "status":"healthy",
+              "hostname":"ci-server",
+              "agents":[{
+                "uid":"ci-agent",
+                "status":"healthy",
+                "message":"ready"
+              }]
+            }' \
+            http://127.0.0.1:8080/v1/fleet/heartbeat >/dev/null
+          curl -fsS -b /tmp/sreagent-cookies \
+            http://127.0.0.1:8080/v1/fleet/snapshot \
+            | python -c 'import json,sys; data=json.load(sys.stdin); assert data["summary"]["healthy_servers"] == 1, data; assert data["summary"]["healthy_agents"] == 1, data'
+          curl -fsS -b /tmp/sreagent-cookies --get \
+            --data-urlencode "from=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)" \
+            --data-urlencode "to=$(date -u -d '1 minute' +%Y-%m-%dT%H:%M:%SZ)" \
+            --data-urlencode "max_points=120" \
+            http://127.0.0.1:8080/v1/fleet/history \
+            | python -c 'import json,sys; data=json.load(sys.stdin); kinds={item["entity_type"] for item in data["series"]}; assert kinds == {"server","agent"}, data; assert all(item["points"] for item in data["series"]), data'
           docker compose ps
 
       - name: Clean up startup smoke test
@@ -137,6 +203,12 @@ jobs:
           docker exec -i sreagent-postgres \
             psql -v ON_ERROR_STOP=1 -U sreagent -d sreagent \
             < deploy/postgres/004_runtime_settings.sql
+          docker exec -i sreagent-postgres \
+            psql -v ON_ERROR_STOP=1 -U sreagent -d sreagent \
+            < deploy/postgres/005_users_fleet.sql
+          docker exec -i sreagent-postgres \
+            psql -v ON_ERROR_STOP=1 -U sreagent -d sreagent \
+            < deploy/postgres/006_fleet_history.sql
           test "$(
             docker exec sreagent-postgres \
               psql -At -U sreagent -d sreagent \
@@ -147,6 +219,21 @@ jobs:
               psql -At -U sreagent -d sreagent \
               -c "SELECT count(*) FROM permissions WHERE builtin_role='admin' AND scope='admin:model' AND action='admin'"
           )" = "1"
+          test "$(
+            docker exec sreagent-postgres \
+              psql -At -U sreagent -d sreagent \
+              -c "SELECT count(*) FROM permissions WHERE builtin_role='admin' AND scope='admin:fleet' AND action='admin'"
+          )" = "1"
+          test "$(
+            docker exec sreagent-postgres \
+              psql -At -U sreagent -d sreagent \
+              -c "SELECT count(*) FROM permissions WHERE scope='fleet:*' AND action='read'"
+          )" = "3"
+          test "$(
+            docker exec sreagent-postgres \
+              psql -At -U sreagent -d sreagent \
+              -c "SELECT count(*) FROM pg_indexes WHERE indexname IN ('fleet_heartbeat_history_org_time','fleet_heartbeat_history_server_time')"
+          )" = "2"
           docker rm -f sreagent-postgres
 
       - name: Validate target-runtime Compose
@@ -172,6 +259,10 @@ jobs:
           assert "($$|/)" in Path("deploy/target-runtime/docker-compose.yml").read_text(), (
               "node-exporter regex must escape its dollar sign for docker-compose v1"
           )
+          central = yaml.safe_load(Path("docker-compose.yml").read_text())
+          assert central["services"]["monitor"]["healthcheck"]["disable"] is True
+          loki = yaml.safe_load(Path("deploy/loki/config.yaml").read_text())
+          assert loki["compactor"]["delete_request_store"] == "filesystem"
           PY
           docker run --rm \
             -v "$PWD:$PWD:ro" \

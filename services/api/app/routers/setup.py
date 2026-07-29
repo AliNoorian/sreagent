@@ -36,6 +36,10 @@ async def setup_status(principal: Principal = Depends(_setup_admin)) -> dict:
         "SELECT count(*) FROM alert_routes WHERE org_id=$1 AND enabled",
         principal.org_id,
     )
+    servers = await postgres.fetchval(
+        "SELECT count(*) FROM fleet_servers WHERE org_id=$1 AND enabled",
+        principal.org_id,
+    )
     by_kind = {
         row["kind"]: {
             "total": row["total"],
@@ -61,11 +65,13 @@ async def setup_status(principal: Principal = Depends(_setup_admin)) -> dict:
             "alert_webhook": bool(settings.alert_webhook_token),
             "notification_channel": bool(channels),
             "alert_route": bool(routes),
+            "server": bool(servers),
         },
         "connections": by_kind,
         "model": provider.model if provider else None,
         "notification_channels": channels,
         "alert_routes": routes,
+        "servers": servers,
         "target_runtime": {
             "compose_directory": "deploy/target-runtime",
             "metrics_path": "/api/v1/write",
@@ -73,4 +79,3 @@ async def setup_status(principal: Principal = Depends(_setup_admin)) -> dict:
             "otlp_protocol": "http/protobuf",
         },
     }
-

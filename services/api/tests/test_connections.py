@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from app.connections.models import ConnectionInput
 from app.connections.probes import build_headers, probe_connection
+from app.connections.store import seed_connections_from_env
 from app.datasources.base import Tenancy
 from app.datasources.loki import LokiDatasource
 from app.datasources.prometheus import PrometheusDatasource
@@ -113,6 +114,22 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertFalse(result.ok)
         self.assertIn("Redirects are blocked", result.message)
+
+
+class SeedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unconfigured_legacy_clickhouse_seed_is_retired_once(self):
+        fetchval = AsyncMock(return_value="00000000-0000-0000-0000-000000000001")
+        execute = AsyncMock()
+        with (
+            patch.dict("os.environ", {}, clear=True),
+            patch("app.connections.store.postgres.fetchval", new=fetchval),
+            patch("app.connections.store.postgres.execute", new=execute),
+        ):
+            await seed_connections_from_env()
+        execute.assert_awaited_once()
+        query = execute.await_args.args[0]
+        self.assertIn("legacy_optional_default_retired", query)
+        self.assertIn("health_status='unhealthy'", query)
 
 
 class PrometheusTenancyTests(unittest.IsolatedAsyncioTestCase):

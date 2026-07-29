@@ -60,14 +60,14 @@ users: ## Print the one-time owner setup token
 target-env: ## Create the per-host target-runtime environment file
 	@test -f deploy/target-runtime/.env || \
 		cp deploy/target-runtime/.env.example deploy/target-runtime/.env
-	@echo "Review deploy/target-runtime/.env and set this host's stable TARGET_ID."
+	@echo "Register the host in SREAgent → Servers, then paste its generated environment into deploy/target-runtime/.env."
 
 target-config: compose-check ## Validate the target-runtime Compose model; .env is optional
 	cd deploy/target-runtime && $(DOCKER_COMPOSE) config --quiet
 
 target-up: ## Start host, container, log and OTLP collectors; .env is optional
 	@$(MAKE) --no-print-directory target-config
-	cd deploy/target-runtime && $(DOCKER_COMPOSE) up -d
+	cd deploy/target-runtime && $(DOCKER_COMPOSE) up -d --build
 
 target-logs: ## Follow target-runtime collector logs
 	cd deploy/target-runtime && $(DOCKER_COMPOSE) logs -f --tail=100

@@ -11,6 +11,7 @@ exporter ports are not published.
 | node_exporter 1.12.1 | CPU, memory, disk, filesystem, network, kernel and textfile metrics |
 | cAdvisor 0.60.5 | Per-container CPU, memory, I/O, network and OOM metrics |
 | Grafana Alloy 1.18.0 | Docker and journal logs, selected process metrics, Alloy health and OTLP forwarding |
+| SREAgent fleet agent | Outbound server heartbeat and health for the registered agents |
 
 Promtail is intentionally not deployed. Grafana ended Promtail support on
 March 2, 2026 and directs users to Alloy. Alloy provides the same Loki
@@ -32,8 +33,8 @@ The bundle has safe local defaults, so it can be started directly:
 
 ```bash
 cd deploy/target-runtime
-docker compose up -d
-# Or: docker-compose up -d
+docker compose up -d --build
+# Or: docker-compose up -d --build
 ```
 
 This deliberately avoids the `--env-file` option, which is not available in
@@ -45,9 +46,11 @@ The defaults identify the host as `local-docker-host` and address
 ports are loopback-only by default, so delivery starts only after they are
 bound to a private/bridge interface or published through an authenticated
 gateway. Before using a remote target in production, open the central
-dashboard at **Admin → Setup → Target-runtime generator**, enter the real
-target identity and central private address, copy the generated values into
-`deploy/target-runtime/.env`, and run the same `up -d` command again.
+dashboard at **Servers**, register the host and its expected agents, and copy
+the generated values into `deploy/target-runtime/.env`. The enrollment token
+is shown once. Run the same `up -d --build` command again; the fleet agent then sends a
+heartbeat every 30 seconds to the control plane, and **One Shot** shows the
+server and agent status on one page.
 
 You can also create the optional file from the repository root with:
 
@@ -119,6 +122,9 @@ disk exhaustion, container CPU throttling, and OOM events.
   container filesystem is read-only and capabilities are dropped, but access
   to the Docker socket remains highly privileged. Restrict who can change this
   configuration or its image.
+- The fleet agent is unprivileged and does not mount the Docker socket. Its
+  enrollment token grants heartbeat access for one registered server; protect
+  the generated `.env` and rotate the token if it is exposed.
 - Central ingestion endpoints must not be exposed unauthenticated to the
   public internet. Prefer a private network, mTLS gateway, or VPN.
 - Only stable, low-cardinality labels are indexed. Container IDs are retained

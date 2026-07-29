@@ -21,9 +21,11 @@ from .routers import (
     auth,
     connections,
     datasource_queries,
+    fleet,
     model_provider,
     query,
     setup,
+    users,
 )
 from .routers.auth import bootstrap_admin
 from .security.crypto import SecretConfigurationError
@@ -43,9 +45,12 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="SREAgent API",
-    version="0.2.0",
+    version="0.3.0",
     docs_url="/docs",
-    description="Control plane for telemetry connections, SLOs, alerts and incidents.",
+    description=(
+        "Control plane for telemetry connections, SLOs, alerts, fleet health "
+        "and incidents."
+    ),
     lifespan=lifespan,
 )
 
@@ -54,6 +59,8 @@ app.include_router(oidc_router, prefix="/v1", tags=["auth"])
 app.include_router(connections.router, prefix="/v1", tags=["connections"])
 app.include_router(model_provider.router, prefix="/v1", tags=["model"])
 app.include_router(setup.router, prefix="/v1", tags=["setup"])
+app.include_router(users.router, prefix="/v1", tags=["users"])
+app.include_router(fleet.router, prefix="/v1", tags=["fleet"])
 app.include_router(alerting.router, prefix="/v1", tags=["alerting"])
 app.include_router(datasource_queries.router, prefix="/v1", tags=["query"])
 app.include_router(query.router, prefix="/v1", tags=["query"])
