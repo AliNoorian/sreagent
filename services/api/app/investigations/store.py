@@ -84,17 +84,19 @@ async def get_internal_run(run_id: str):
 
 
 async def get_public_run(org_id: str, run_id: str):
-    return await postgres.fetchrow(
+    row = await postgres.fetchrow(
         f"SELECT {_PUBLIC_COLUMNS} FROM copilot_runs WHERE org_id=$1 AND id=$2",
         org_id,
         run_id,
     )
+    return dict(row) if row is not None else None
 
 
 async def list_public_runs(org_id: str, limit: int = 20):
-    return await postgres.fetch(
+    rows = await postgres.fetch(
         f"""SELECT {_PUBLIC_COLUMNS} FROM copilot_runs
             WHERE org_id=$1 ORDER BY created_at DESC LIMIT $2""",
         org_id,
         limit,
     )
+    return [dict(row) for row in rows]
