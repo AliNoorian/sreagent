@@ -169,6 +169,9 @@ jobs:
                   f"{name}: one-shot dependency condition is not portable"
               )
               assert model.get("services"), f"{name}: no services"
+          assert "($$|/)" in Path("deploy/target-runtime/docker-compose.yml").read_text(), (
+              "node-exporter regex must escape its dollar sign for docker-compose v1"
+          )
           PY
           docker run --rm \
             -v "$PWD:$PWD:ro" \
