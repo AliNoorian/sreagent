@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from app.auth.rbac import Principal
 from app.datasources.base import Field_, Frame, QueryRequest, Tenancy
@@ -17,8 +17,14 @@ from app.investigations.models import (
     InternalRunCompletion,
     InternalToolCall,
     InvestigationInput,
+    InvestigationPublic,
 )
-from app.investigations.store import finish_run, start_run
+from app.investigations.store import (
+    finish_run,
+    get_public_run,
+    list_public_runs,
+    start_run,
+)
 from app.investigations.tooling import (
     CompareArguments,
     RunbookArguments,
@@ -133,6 +139,71 @@ class InvestigationStoreTests(unittest.IsolatedAsyncioTestCase):
         with patch("app.investigations.store.postgres.execute", new=execute):
             self.assertTrue(await finish_run(value))
         self.assertIn("status='running'", execute.await_args.args[0])
+
+    async def test_public_rows_are_plain_mappings_for_response_validation(self):
+        class AsyncpgRecordLike:
+            """asyncpg.Record has keys/items but is not a Mapping subclass."""
+
+            def __init__(self, value):
+                self.value = value
+
+            def __getitem__(self, key):
+                return self.value[key]
+
+            def __iter__(self):
+                return iter(self.value.values())
+
+            def __len__(self):
+                return len(self.value)
+
+            def keys(self):
+                return self.value.keys()
+
+            def items(self):
+                return self.value.items()
+
+        now = datetime.now(timezone.utc)
+        record = AsyncpgRecordLike(
+            {
+                "id": "33333333-3333-3333-3333-333333333333",
+                "status": "completed",
+                "question": "Is the fleet healthy?",
+                "answer": "The CI fleet is healthy.",
+                "context": {"view": "one-shot"},
+                "tool_calls": [{"tool": "get_fleet_status"}],
+                "prompt_tokens": 10,
+                "output_tokens": 5,
+                "latency_ms": 20,
+                "stopped_because": "completed",
+                "error": None,
+                "model": "ci-model",
+                "provider": "openai_compatible",
+                "created_at": now,
+                "completed_at": now,
+            }
+        )
+        with (
+            patch(
+                "app.investigations.store.postgres.fetch",
+                new=AsyncMock(return_value=[record]),
+            ),
+            patch(
+                "app.investigations.store.postgres.fetchrow",
+                new=AsyncMock(return_value=record),
+            ),
+        ):
+            listed = await list_public_runs(
+                "22222222-2222-2222-2222-222222222222", 1
+            )
+            fetched = await get_public_run(
+                "22222222-2222-2222-2222-222222222222",
+                "33333333-3333-3333-3333-333333333333",
+            )
+
+        self.assertIsInstance(listed[0], dict)
+        self.assertIsInstance(fetched, dict)
+        TypeAdapter(list[InvestigationPublic]).validate_python(listed)
+        InvestigationPublic.model_validate(fetched)
 
 
 class InvestigationToolTests(unittest.IsolatedAsyncioTestCase):
