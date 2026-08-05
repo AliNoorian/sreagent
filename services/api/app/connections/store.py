@@ -233,6 +233,28 @@ async def seed_connections_from_env() -> None:
     org_id = await postgres.fetchval("SELECT id FROM orgs WHERE slug='main'")
     if org_id is None:
         return
+    if not os.getenv("CLICKHOUSE_URL", "").strip():
+        # Releases before ClickHouse became opt-in seeded this exact internal
+        # URL even when the analytics profile was not running. Retire only an
+        # unhealthy, untouched legacy seed once; a later explicit re-enable is
+        # preserved by the marker.
+        await postgres.execute(
+            """UPDATE datasources
+               SET enabled=false,
+                   health_status='unknown',
+                   health_message='Optional ClickHouse is not configured.',
+                   settings=settings || '{"legacy_optional_default_retired":true}'::jsonb,
+                   updated_at=now()
+               WHERE org_id=$1
+                 AND uid='clickhouse'
+                 AND name='ClickHouse'
+                 AND url='http://clickhouse:8123'
+                 AND secrets IS NULL
+                 AND health_status='unhealthy'
+                 AND settings='{"timeout_s":10,"tls_verify":true,"headers":{}}'::jsonb
+                 AND NOT (settings ? 'legacy_optional_default_retired')""",
+            org_id,
+        )
     sources = [
         ("prometheus", "Prometheus", os.getenv("PROMETHEUS_URL")),
         ("loki", "Loki", os.getenv("LOKI_URL")),

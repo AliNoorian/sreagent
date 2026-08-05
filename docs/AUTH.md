@@ -8,10 +8,10 @@ permissions attach to folders rather than to individual dashboards.
 
 | Role | Can |
 |---|---|
-| Viewer | read dashboards, query datasources, read alerts |
-| Editor | the above, plus write dashboards, acknowledge and silence alerts, run copilot investigations, declare incidents |
-| Admin | the above, plus manage users, teams, datasources, auth providers, read the audit log |
-| Owner | the above, plus delete the org and transfer ownership |
+| Viewer | read dashboards, query datasources, read alerts and One Shot |
+| Editor | the above, plus write dashboards, acknowledge and silence alerts, and declare incidents |
+| Admin | the above, plus manage users, servers, teams, datasources, auth providers, read the audit log |
+| Owner | the above, plus create or change Owner accounts and transfer ownership |
 
 Roles are bundles of `(scope, action)` grants, not special cases in code. A
 handler declares what it needs:
@@ -51,6 +51,15 @@ lock, creates the owner, and makes the token unusable once any user exists.
 For non-interactive provisioning, an explicitly managed
 `SREAGENT_ADMIN_PASSWORD` remains available as a deployment override.
 
+## Dashboard user administration
+
+Open **Admin → Users & access** to create a password user as Viewer, Editor,
+Admin, or Owner. Admins can create and manage Viewer, Editor, and Admin
+accounts. Only an Owner can create, promote, demote, disable, or re-enable
+another Owner. A user cannot disable or change their own role, and the API
+prevents removal of the last active Owner. Disabling an account deletes its
+active sessions immediately.
+
 ## Group mapping is the part that matters
 
 Getting SSO login right is easy. Getting *offboarding* right is what counts.
@@ -89,10 +98,11 @@ worse than one that fails loudly.
 
 ## Audit
 
-Every authentication, permission denial, dashboard write, silence, token use
-and copilot run lands in `audit_log`. The API role has INSERT and SELECT only;
-no UPDATE, no DELETE. Admins read it in-app; ship it to your SIEM with the
-webhook exporter.
+Implemented authentication events, permission denials, and management
+mutations such as user, connection, alert-route, and server changes land in
+`audit_log`. High-frequency fleet heartbeats do not create audit rows; their
+current state and bounded time-range history live in the fleet tables. Ship
+the audit table to your SIEM as part of the production hardening path.
 
 ## What we deliberately did not build
 

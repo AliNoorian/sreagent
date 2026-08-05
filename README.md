@@ -1,6 +1,8 @@
 # SREAgent
 
-**Three dashboards, Grafana-style auth, Prometheus and Loki underneath, and an incident copilot that runs on your own model.**
+**Three reliability dashboards, a one-page fleet snapshot, server enrollment,
+Grafana-style auth, Prometheus and Loki underneath, and an incident copilot
+that runs on your own model.**
 
 The name is the thesis. An SRE agent is only worth having if it lives somewhere real: inside a console with error budgets, access control and an audit trail, reading the same Prometheus and Loki everyone else reads. A chat box bolted onto a wiki is not an SRE agent, it is a search engine with opinions.
 
@@ -22,20 +24,44 @@ system as the web implementation in [`web/`](web/).
 
 ---
 
-## The three dashboards
+## Console views
 
-Each answers one question for one audience. That's why there are three, not one with thirty panels.
+Each reliability dashboard answers one question for one audience. Fleet and
+administration remain separate views instead of becoming thirty more panels.
 
 ### Command — *how are we doing?*
 For leads and anyone who answers for reliability. SLOs meeting objective, budget consumed, MTTM, pages per shift. An error-budget table sorted by who runs out first, which is the meeting agenda. A 24-hour burn heatmap where chronic burn shows up as a warm band and incidents as single dark cells — different problems, different fixes. DORA metrics with change failure rate next to deploy frequency, because either alone is a number teams learn to game. And an instrumentation-gaps table listing tier-0 services with no runbook.
 
 ### Watch — *what is this service doing?*
-For whoever is looking right now. Error budget with the burn ladder, which is the alerting rules made visible — what lights up here is exactly what pages. Golden signals from Prometheus with deploy annotations. Log volume and clustered error patterns from Loki, so 11,000 lines become the four distinct failures actually present. Trace list from Tempo, one click from a `trace_id` in a log line. Copilot panel at the bottom.
+For whoever is looking right now. Error budget with the burn ladder, which is the alerting rules made visible — what lights up here is exactly what pages. Golden signals from Prometheus with deploy annotations. Log volume and clustered error patterns from Loki, so 11,000 lines become the four distinct failures actually present. Trace list from Tempo, one click from a `trace_id` in a log line.
 
 ### Alerts — *what's firing, and is the noise getting worse?*
 For on-call and whoever owns alert quality. Alerts grouped by service, because five alerts from one service is one problem. Current rotation with handoff countdown. Active silences, with anything over a week old or missing a reason flagged — a permanent silence is a deleted alert nobody agreed to delete. The routing tree, generated from catalog tiers. And alert quality ranked by *actionable rate*: the fraction of firings where a human did something other than acknowledge. Under 30% belongs in a deletion review, not on the rotation.
 
 Definitions live in [`dashboards/`](dashboards/) as JSON, provisioned into folders with permissions attached.
+
+### One Shot — *is the whole fleet alive?*
+
+One page lists every registered server and every agent on it, with environment,
+site, host facts, last heartbeat, effective status, and a fleet health score.
+Unknown, degraded, unhealthy, and offline systems sort ahead of healthy ones.
+The Grafana-style toolbar offers live refresh intervals from 5 seconds to
+5 minutes (or off), immediate refresh, quick historical ranges, and custom
+From/To timestamps. Server and agent timelines come from retained heartbeat
+history rather than browser-only state.
+
+### Servers — *what should be connected?*
+
+Administrators register a server and the agents expected on it. SREAgent
+returns a plaintext enrollment token once and stores only its SHA-256 hash.
+The target-side fleet agent probes the registered endpoints without mounting
+the Docker socket and sends an outbound heartbeat. Tokens can be rotated from
+the same screen. See [the fleet guide](docs/FLEET.md).
+
+**Ask SREAgent** is a global, closable panel above the active view, rather than
+being tied to Watch. Closing it leaves a compact reopen action in the top bar.
+Provider configuration is live; the authenticated investigation run itself
+remains clearly marked pre-alpha.
 
 ---
 
@@ -45,6 +71,7 @@ Grafana's model, because SREs already know it: **orgs** are tenancy boundaries, 
 
 - Password sign-in (argon2id) with a token-protected first-owner flow
 - Viewer / Editor / Admin / Owner permissions checked by the API
+- Dashboard user creation, role changes, and account disable/enable controls
 - Session cookies with CSRF protection, a 12-hour lifetime, and a 2-hour idle limit
 - Audit records for implemented authentication and management operations
 
@@ -100,21 +127,22 @@ Install the target bundle on every Linux Docker host you want SREAgent to see:
 
 ```bash
 cd deploy/target-runtime
-docker compose up -d
-# Standalone client: docker-compose up -d
+docker compose up -d --build
+# Standalone client: docker-compose up -d --build
 ```
 
 It runs pinned node_exporter and cAdvisor containers, then uses Grafana Alloy
 to remote-write metrics, ship Docker and systemd journal logs, collect selected
 process metrics, and accept application OTLP on ports 4317/4318. Exporter ports
-stay private inside the host's telemetry network.
+stay private inside the host's telemetry network. A small fleet agent reports
+server and component health to the control plane without Docker-socket access.
 
 The local defaults address the central stack through the Docker host gateway.
 Because central ingest ports are loopback-only by default, set
 `OBSERVABILITY_BIND_ADDRESS` to a private host interface before expecting
-delivery. For a remote host, use **Admin → Setup → Target-runtime generator**,
-copy the generated values into an optional `.env`, and restart the target
-bundle.
+delivery. For a remote host, use **Servers**, register the host and its agents,
+copy the one-time generated environment into an optional `.env`, and restart
+the target bundle. **One Shot** shows the heartbeat within 30 seconds.
 
 Promtail is not included because it reached end of life on March 2, 2026.
 Alloy is its supported successor and covers logs, metrics and OpenTelemetry in

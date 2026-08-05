@@ -112,6 +112,39 @@ services:
     labels:
       com.sreagent.component: alloy
 
+  fleet-agent:
+    <<: [*restart, *hardened]
+    build: ../../services/fleet-agent
+    depends_on:
+      - node-exporter
+      - cadvisor
+      - alloy
+    environment:
+      TARGET_ID: "${TARGET_ID:-local-docker-host}"
+      TARGET_ENVIRONMENT: "${TARGET_ENVIRONMENT:-development}"
+      TARGET_SITE: "${TARGET_SITE:-unknown}"
+      TARGET_HOSTNAME: "${TARGET_HOSTNAME:-}"
+      TARGET_ADDRESS: "${TARGET_ADDRESS:-}"
+      SREAGENT_CONTROL_PLANE_URL: "${SREAGENT_CONTROL_PLANE_URL:-}"
+      SREAGENT_ENROLLMENT_TOKEN: "${SREAGENT_ENROLLMENT_TOKEN:-}"
+      SREAGENT_HEARTBEAT_INTERVAL_S: "${SREAGENT_HEARTBEAT_INTERVAL_S:-30}"
+      SREAGENT_AGENT_PROBES: "${SREAGENT_AGENT_PROBES:-}"
+    volumes:
+      - /proc:/host/proc:ro
+      - /etc/os-release:/host/etc/os-release:ro
+      - /etc/hostname:/host/etc/hostname:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    tmpfs:
+      - /tmp:size=8m,noexec,nosuid,nodev
+    cpus: "0.10"
+    mem_limit: 64M
+    mem_reservation: 16M
+    pids_limit: 32
+    networks: [telemetry]
+    labels:
+      com.sreagent.component: fleet-agent
+
 networks:
   telemetry:
     name: "${SREAGENT_TELEMETRY_NETWORK:-sreagent-telemetry}"
