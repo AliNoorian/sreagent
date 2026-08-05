@@ -1,0 +1,101 @@
+# Central OTLP gateway. Target-runtime Alloy instances send application
+# telemetry here; this collector fans each signal into SREAgent's real data
+# plane instead of requiring optional ClickHouse.
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  headers_setter:
+    headers:
+      - action: upsert
+        key: X-Scope-OrgID
+        from_context: x-scope-orgid
+        default_value: main
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        include_metadata: true
+      http:
+        endpoint: 0.0.0.0:4318
+        include_metadata: true
+
+processors:
+  memory_limiter:
+    check_interval: 2s
+    limit_percentage: 75
+    spike_limit_percentage: 20
+  batch:
+    timeout: 5s
+    send_batch_size: 2048
+    send_batch_max_size: 4096
+    metadata_keys: [x-scope-orgid]
+  tail_sampling:
+    decision_wait: 10s
+    policies:
+      - name: errors
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+      - name: slow
+        type: latency
+        latency:
+          threshold_ms: 500
+      - name: baseline
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: 5
+
+exporters:
+  prometheusremotewrite:
+    endpoint: http://prometheus:9090/api/v1/write
+    auth:
+      authenticator: headers_setter
+    tls:
+      insecure: true
+    resource_to_telemetry_conversion:
+      enabled: true
+    retry_on_failure:
+      enabled: true
+    remote_write_queue:
+      enabled: true
+      queue_size: 10000
+
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+    auth:
+      authenticator: headers_setter
+    tls:
+      insecure: true
+    retry_on_failure:
+      enabled: true
+
+  otlp/tempo:
+    endpoint: tempo:4317
+    auth:
+      authenticator: headers_setter
+    tls:
+      insecure: true
+    retry_on_failure:
+      enabled: true
+
+service:
+  extensions: [health_check, headers_setter]
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheusremotewrite]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/loki]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, tail_sampling, batch]
+      exporters: [otlp/tempo]
+  telemetry:
+    metrics:
+      level: detailed
+      address: 0.0.0.0:8888

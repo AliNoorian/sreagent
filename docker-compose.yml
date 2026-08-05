@@ -1,0 +1,125 @@
+name: sreagent
+
+x-py: &py
+  restart: unless-stopped
+  env_file: [.env]
+  depends_on:
+    postgres: {condition: service_healthy}
+
+services:
+  # === control plane =========================================================
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: sreagent
+      POSTGRES_USER: sreagent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sreagent}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./deploy/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sreagent"]
+      interval: 5s
+      retries: 20
+
+  # === datasources ===========================================================
+  # SREAgent reads these; it does not replace them. Point at your existing
+  # Prometheus and Loki instead and delete these three services.
+  prometheus:
+    image: prom/prometheus:v2.55.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-remote-write-receiver
+      - --enable-feature=exemplar-storage,native-histograms
+      - --web.enable-lifecycle            # lets the ruler hot-reload generated SLO rules
+    volumes:
+      - ./deploy/prometheus:/etc/prometheus:ro
+      - prom-data:/prometheus
+    ports:
+      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:9090:9090"
+
+  loki:
+    image: grafana/loki:3.2.0
+    command: -config.file=/etc/loki/config.yaml
+    volumes:
+      - ./deploy/loki/config.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    ports:
+      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:3100:3100"
+
+  tempo:
+    image: grafana/tempo:2.6.0
+    command: -config.file=/etc/tempo/config.yaml
+    volumes:
+      - ./deploy/tempo/config.yaml:/etc/tempo/config.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:3200:3200"
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    volumes: ["./deploy/alertmanager:/etc/alertmanager:ro"]
+    ports: ["9093:9093"]
+
+  # Optional. ClickHouse is only needed for high-cardinality analytics that
+  # Prometheus cannot hold — per-customer or per-order breakdowns. Skip it and
+  # everything except the analytics panels still works.
+  clickhouse:
+    profiles: ["analytics"]
+    image: clickhouse/clickhouse-server:24.8-alpine
+    environment:
+      CLICKHOUSE_DB: sreagent
+      CLICKHOUSE_USER: sreagent
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-sreagent}
+    volumes:
+      - ch-data:/var/lib/clickhouse
+      - ./deploy/clickhouse:/docker-entrypoint-initdb.d:ro
+
+  # === ingest ================================================================
+  otelcol:
+    image: otel/opentelemetry-collector-contrib:0.111.0
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes: ["./deploy/otel/config.yaml:/etc/otel/config.yaml:ro"]
+    ports:
+      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:4317:4317"
+      - "${OBSERVABILITY_BIND_ADDRESS:-127.0.0.1}:4318:4318"
+    depends_on: [prometheus, loki, tempo]
+
+  # === sreagent ==============================================================
+  api:
+    <<: *py
+    build: ./services/api
+    ports: ["8080:8080"]
+    environment:
+      SREAGENT_SECRET_KEY: ${SREAGENT_SECRET_KEY:?set a 32-byte secret in .env}
+    volumes: ["./catalog:/catalog:ro", "./dashboards:/dashboards:ro"]
+
+  ruler:
+    <<: *py
+    build: ./services/ruler
+    command: ["python", "-m", "ruler", "--reconcile-prometheus", "--interval", "30"]
+    volumes: ["./deploy/prometheus/rules:/rules"]
+
+  copilot:
+    <<: *py
+    build: ./services/copilot
+    ports: ["8081:8081"]
+    volumes: ["./runbooks:/runbooks:ro"]
+
+  web:
+    build: ./web
+    environment:
+      SREAGENT_API: http://api:8080
+    ports: ["3000:3000"]
+    depends_on: [api]
+
+  faultbox:
+    profiles: ["demo"]
+    build: ./demo/faultbox
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otelcol:4317
+      OTEL_SERVICE_NAME: checkout
+    ports: ["8090:8090"]
+
+volumes: {pg-data: {}, prom-data: {}, loki-data: {}, tempo-data: {}, ch-data: {}}

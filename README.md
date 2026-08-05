@@ -1,4 +1,4 @@
-# SRAgent
+# SREAgent
 
 **Three dashboards, Grafana-style auth, Prometheus and Loki underneath, and an incident copilot that runs on your own model.**
 
@@ -6,22 +6,19 @@ The name is the thesis. An SRE agent is only worth having if it lives somewhere 
 
 ---
 
-## Why not just OpenSRE
+## Product preview
 
-[OpenSRE](https://github.com/Tracer-Cloud/opensre) is a CLI agent that reads your observability tools and writes an investigation report. Useful the moment an alert fires, invisible the rest of the time — no surface to look at, no definition of "healthy," no access control, no memory, nothing a new hire can be onboarded into.
+### Command
 
-SRAgent keeps the agent and builds the platform around it.
+![SREAgent Command dashboard](docs/images/demo-command.png)
 
-| | OpenSRE | SRAgent |
-|---|---|---|
-| Interface | CLI / REPL | Three dashboards + CLI + API |
-| Auth | none | orgs, teams, roles, OIDC/SAML/LDAP, service accounts, audit |
-| Data | reads vendor APIs ad hoc | Prometheus, Loki, Tempo, Alertmanager as first-class datasources |
-| "Healthy" means | undefined | SLOs from a git-versioned service catalog |
-| Alerting | consumes alerts | generates burn-rate rules into Prometheus, routes via Alertmanager |
-| Memory | per session | incidents, timelines, postmortems, embedded and searchable |
-| Model | BYO, cloud-first | BYO, self-hosted-first; nothing leaves your network by default |
-| Getting better | manual | scored replay of past incidents in CI |
+### Watch
+
+![SREAgent Watch dashboard](docs/images/demo-watch.png)
+
+These design previews show the intended production console using the same
+navigation, telemetry sources, SLO vocabulary, incident evidence, and visual
+system as the web implementation in [`web/`](web/).
 
 ---
 
@@ -70,7 +67,7 @@ Injected at the AST level, on every selector including nested ones, with any use
 
 ## Data: Prometheus and Loki
 
-SRAgent is not a storage engine. It reads through a datasource interface with five implementations:
+SREAgent is not a storage engine. It reads through a datasource interface with five implementations:
 
 | Datasource | Used for |
 |---|---|
@@ -80,7 +77,7 @@ SRAgent is not a storage engine. It reads through a datasource interface with fi
 | **Alertmanager** | alert state, silences, routing tree |
 | ClickHouse *(optional)* | high-cardinality analytics Prometheus can't hold |
 
-The SLO engine **generates Prometheus rules rather than evaluating in-app** ([`services/ruler/promrules.py`](services/ruler/promrules.py)). Recording rules precompute error ratios per window; alerting rules implement the multiwindow multi-burn-rate ladder from the SRE Workbook. Three reasons: dashboards get 30-day windows for free, Alertmanager already solves grouping and inhibition better than we would, and — the one that matters — **alerting keeps working when SRAgent is down**. A monitoring system that stops alerting when its own UI restarts is not monitoring.
+The SLO engine **generates Prometheus rules rather than evaluating in-app** ([`services/ruler/promrules.py`](services/ruler/promrules.py)). Recording rules precompute error ratios per window; alerting rules implement the multiwindow multi-burn-rate ladder from the SRE Workbook. Three reasons: dashboards get 30-day windows for free, Alertmanager already solves grouping and inhibition better than we would, and — the one that matters — **alerting keeps working when SREAgent is down**. A monitoring system that stops alerting when its own UI restarts is not monitoring.
 
 Loki-defined SLIs write into the same `slo:*` series through Loki's ruler, so a team whose only reliable signal is an nginx access log gets real SLOs without instrumenting anything, and the burn-rate engine can't tell the difference.
 
@@ -88,16 +85,38 @@ Already running this stack? Point `.env` at it and delete the bundled containers
 
 ---
 
+## Collect from target runtimes
+
+Install the target bundle on every Linux Docker host you want SREAgent to see:
+
+```bash
+cp deploy/target-runtime/.env.example deploy/target-runtime/.env
+# Set TARGET_ID, environment, site and the three central ingest endpoints.
+make target-up
+```
+
+It runs pinned node_exporter and cAdvisor containers, then uses Grafana Alloy
+to remote-write metrics, ship Docker and systemd journal logs, collect selected
+process metrics, and accept application OTLP on ports 4317/4318. Exporter ports
+stay private inside the host's telemetry network.
+
+Promtail is not included because it reached end of life on March 2, 2026.
+Alloy is its supported successor and covers logs, metrics and OpenTelemetry in
+one target-side pipeline. Full deployment, verification and security guidance:
+[`deploy/target-runtime/README.md`](deploy/target-runtime/README.md).
+
+---
+
 ## Quickstart
 
 ```bash
-git clone https://github.com/<you>/sragent && cd sragent
+git clone https://github.com/AliNoorian/sreagent.git && cd sreagent
 cp .env.example .env
-openssl rand -base64 32   # → SRAGENT_SECRET_KEY
+openssl rand -base64 32   # → SREAGENT_SECRET_KEY
 make demo
 ```
 
-Brings up Postgres, Prometheus, Loki, Tempo, Alertmanager, the OTel Collector, the four SRAgent services, and **faultbox** — a checkout service you're allowed to break. The bootstrap admin password prints to the log.
+Brings up Postgres, Prometheus, Loki, Tempo, Alertmanager, the OTel Collector, the four SREAgent services, and **faultbox** — a checkout service you're allowed to break. The bootstrap admin password prints to the log.
 
 ```bash
 make chaos KIND=latency      # p99 climbs, errors flat, budget burns slowly

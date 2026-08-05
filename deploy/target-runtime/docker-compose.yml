@@ -1,0 +1,135 @@
+name: sreagent-target
+
+x-restart: &restart
+  restart: unless-stopped
+  stop_grace_period: 30s
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  node-exporter:
+    <<: [*restart, *hardened]
+    image: ${NODE_EXPORTER_IMAGE:-quay.io/prometheus/node-exporter:v1.12.1}
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host/root
+      - --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/credentials/.+|var/lib/docker/.+|var/lib/containers/storage/.+)($|/)
+      - --web.listen-address=:9100
+    pid: host
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave
+      - ./textfile:/var/lib/node_exporter/textfile_collector:ro
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    pids_limit: 128
+    networks: [telemetry]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.30"
+          memory: 192M
+          pids: 128
+        reservations:
+          memory: 32M
+    labels:
+      com.sreagent.component: node-exporter
+
+  cadvisor:
+    <<: *restart
+    image: ${CADVISOR_IMAGE:-ghcr.io/google/cadvisor:v0.60.5}
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service,org.opencontainers.image.title
+    privileged: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    devices:
+      - /dev/kmsg:/dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid,nodev
+    pids_limit: 256
+    networks: [telemetry]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+          pids: 256
+        reservations:
+          memory: 64M
+    labels:
+      com.sreagent.component: cadvisor
+
+  alloy:
+    <<: [*restart, *hardened]
+    image: ${ALLOY_IMAGE:-grafana/alloy:v1.18.0}
+    user: "0:0"
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    depends_on:
+      - node-exporter
+      - cadvisor
+    environment:
+      TARGET_ID: ${TARGET_ID:?set TARGET_ID in deploy/target-runtime/.env}
+      TARGET_ENVIRONMENT: ${TARGET_ENVIRONMENT:?set TARGET_ENVIRONMENT in deploy/target-runtime/.env}
+      TARGET_SITE: ${TARGET_SITE:-unknown}
+      SREAGENT_TENANT_ID: ${SREAGENT_TENANT_ID:-main}
+      SREAGENT_PROMETHEUS_REMOTE_WRITE_URL: ${SREAGENT_PROMETHEUS_REMOTE_WRITE_URL:?set the Prometheus remote-write URL}
+      SREAGENT_LOKI_PUSH_URL: ${SREAGENT_LOKI_PUSH_URL:?set the Loki push URL}
+      SREAGENT_OTLP_HTTP_ENDPOINT: ${SREAGENT_OTLP_HTTP_ENDPOINT:?set the central OTLP/HTTP endpoint}
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    ports:
+      - "${ALLOY_HTTP_BIND_ADDRESS:-127.0.0.1}:12345:12345"
+      - "${OTLP_BIND_ADDRESS:-127.0.0.1}:4317:4317"
+      - "${OTLP_BIND_ADDRESS:-127.0.0.1}:4318:4318"
+    pids_limit: 256
+    networks:
+      telemetry:
+        aliases: [alloy]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+          pids: 256
+        reservations:
+          memory: 128M
+    labels:
+      com.sreagent.component: alloy
+
+networks:
+  telemetry:
+    name: ${SREAGENT_TELEMETRY_NETWORK:-sreagent-telemetry}
+
+volumes:
+  alloy-data: {}

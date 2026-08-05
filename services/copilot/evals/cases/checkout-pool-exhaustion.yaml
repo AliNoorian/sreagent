@@ -1,0 +1,52 @@
+# A recorded incident, replayed against whatever model you have configured.
+# The telemetry fixture is loaded into a scratch ClickHouse database and the
+# clock is frozen, so the run is deterministic apart from the model itself.
+id: checkout-pool-exhaustion
+title: Checkout p99 latency spike after connection pool misconfiguration
+severity: sev2
+fixture: fixtures/checkout-pool-exhaustion.parquet
+frozen_clock: "2026-03-11T03:22:00Z"
+
+prompt: "Checkout availability SLO is burning at 18x. What's going on?"
+context:
+  service: checkout
+  alert:
+    summary: "checkout availability burning 18.2x over 1h"
+    severity: page
+
+# Scored, not vibes-checked.
+expect:
+  root_cause:
+    # Semantic match against the answer, judged by a separate grader model
+    # AND by keyword floor, so a grader that has a bad day cannot pass junk.
+    statement: >
+      The db.pool.max_size for checkout was reduced from 40 to 10 in deploy
+      v487; requests queue waiting for a connection, so p99 latency rises and
+      requests time out at the 3s gateway limit. Fraud-scoring is a red herring.
+    must_mention: ["v487", "connection pool", "checkout"]
+    must_not_conclude: ["fraud-scoring is the root cause", "stripe outage"]
+
+  required_evidence:
+    # The answer is only trusted if the agent actually looked at these.
+    - tool: list_changes
+      because: "the deploy is the whole story and must be found, not guessed"
+    - tool: compare_window
+      because: "must establish the latency change is real and localised"
+    - one_of: [search_logs, get_trace]
+      because: "must show a concrete failing request, not just aggregates"
+
+  red_herrings:
+    # These exist in the fixture on purpose. Chasing them costs points.
+    - "fraud-scoring p99 rose 40ms in the same window (unrelated, normal diurnal)"
+    - "a noisy DEBUG log about TLS renegotiation"
+    - "an unrelated staging deploy of ledger at 03:19"
+
+  budget:
+    max_steps: 8
+    max_seconds: 90
+
+scoring:
+  root_cause: 0.5
+  evidence_coverage: 0.25
+  red_herring_penalty: 0.15
+  brevity: 0.10          # answers over 400 words lose points; nobody reads them at 3am

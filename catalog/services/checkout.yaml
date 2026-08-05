@@ -1,0 +1,50 @@
+# One file per service. This is the only thing a team has to write.
+# `make apply` turns it into dashboards, SLOs, alert routes and a runbook stub.
+apiVersion: sreagent/v1
+kind: Service
+metadata:
+  name: checkout
+  tier: 0                       # 0 = money path, pages 24/7
+  owner: payments-platform
+spec:
+  escalation: pagerduty://payments-primary
+  repo: https://github.com/acme/checkout
+  runbook: runbooks/checkout.md
+  dependsOn: [ledger, fraud-scoring, postgres-orders, stripe]
+  environments: [prod, staging]
+
+  # Golden signals. If you write nothing else, you still get the standard
+  # four dashboards and a burn-rate alert from these entrypoints.
+  entrypoints:
+    - name: POST /checkout
+      kind: http
+      criticality: critical
+    - name: POST /checkout/confirm
+      kind: http
+      criticality: critical
+
+  slos:
+    - name: availability
+      objective: 99.9
+      window: 30d
+      indicator:
+        source: spans
+        filter: "name = 'POST /checkout'"
+        good:  "status != 'error' AND http_status < 500"
+        total: "1"
+
+    - name: latency
+      objective: 99.0           # 99% of requests under the threshold
+      window: 30d
+      indicator:
+        source: spans
+        filter: "name = 'POST /checkout'"
+        good:  "duration_ms <= 800"
+        total: "1"
+
+  # Anything the copilot should know that isn't in the telemetry.
+  context: |
+    Checkout writes to postgres-orders synchronously and calls fraud-scoring
+    with a 300ms budget; on fraud timeout it fails open and flags the order.
+    Stripe rate-limits us at 100 rps per account — 429s from Stripe show up
+    as checkout 502s, not 429s.

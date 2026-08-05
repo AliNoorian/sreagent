@@ -1,0 +1,16 @@
+.env
+**/.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+node_modules/
+dist/
+build/
+coverage/
+*.log
+
+# Runtime collector state and local textfile metrics.
+deploy/target-runtime/data/
+deploy/target-runtime/textfile/*.prom
+!deploy/target-runtime/textfile/.gitkeep

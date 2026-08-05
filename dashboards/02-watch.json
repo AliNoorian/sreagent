@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 2,
+  "uid": "watch",
+  "folder": "watch",
+  "title": "Watch",
+  "subtitle": "Golden signals, logs and traces for one service",
+  "audience": "whoever is looking at a service right now",
+  "managedBy": "provisioner",
+  "permissions": [
+    {"builtin_role": "viewer", "action": "read"},
+    {"builtin_role": "editor", "action": "write"}
+  ],
+  "timeRange": {"from": "now-6h", "to": "now"},
+  "refresh": "30s",
+  "variables": [
+    {"name": "org", "type": "tenancy", "hidden": true},
+    {"name": "service", "type": "query", "datasource": "prometheus",
+     "query": "label_values(up, service)", "current": "checkout"},
+    {"name": "env", "type": "custom", "options": ["prod", "staging"], "default": "prod"},
+    {"name": "endpoint", "type": "query", "datasource": "prometheus", "multi": true, "includeAll": true,
+     "query": "label_values(http_server_duration_seconds_count{service=\"$service\"}, http_route)"}
+  ],
+
+  "annotations": [
+    {"name": "deploys", "datasource": "prometheus", "color": "amber",
+     "expr": "changes(deploy_timestamp_seconds{service=\"$service\",env=\"$env\"}[$__interval]) > 0",
+     "text": "{{version}} by {{actor}}"},
+    {"name": "alerts", "datasource": "alertmanager", "color": "critical",
+     "query": "service=$service"},
+    {"name": "incidents", "datasource": "control-plane", "color": "critical",
+     "query": "incidents:by-service"}
+  ],
+
+  "panels": [
+    {
+      "id": "budget", "type": "errorBudget", "title": "Error budget · 30d",
+      "grid": {"x": 0, "y": 0, "w": 12, "h": 3},
+      "targets": [
+        {"ref": "A", "datasource": "prometheus",
+         "expr": "slo:budget_remaining{service=\"$service\"}"},
+        {"ref": "B", "datasource": "prometheus", "legend": "{{window}}",
+         "expr": "slo:burn_rate{service=\"$service\"}"}
+      ],
+      "options": {"showBurnLadder": true, "ladder": [["1h","5m",14.4],["6h","30m",6],["24h","2h",3],["3d","6h",1]]},
+      "description": "The burn ladder is the alert rules made visible. What lights up here is exactly what pages."
+    },
+
+    {
+      "id": "rate", "type": "timeseries", "title": "Throughput",
+      "grid": {"x": 0, "y": 3, "w": 4, "h": 3}, "unit": "reqps",
+      "targets": [{"ref": "A", "datasource": "prometheus", "legend": "{{http_route}}",
+        "expr": "sum by (http_route) (rate(http_server_duration_seconds_count{service=\"$service\",env=\"$env\",http_route=~\"$endpoint\"}[$__rate_interval]))"}]
+    },
+    {
+      "id": "errors", "type": "timeseries", "title": "Error rate",
+      "grid": {"x": 4, "y": 3, "w": 4, "h": 3}, "unit": "percentunit",
+      "targets": [{"ref": "A", "datasource": "prometheus",
+        "expr": "sum(rate(http_server_duration_seconds_count{service=\"$service\",env=\"$env\",http_status_code=~\"5..\"}[$__rate_interval])) / sum(rate(http_server_duration_seconds_count{service=\"$service\",env=\"$env\"}[$__rate_interval]))"}],
+      "thresholds": [{"value": 0.01, "level": "warn"}, {"value": 0.05, "level": "critical"}]
+    },
+    {
+      "id": "latency", "type": "timeseries", "title": "Latency",
+      "grid": {"x": 8, "y": 3, "w": 4, "h": 3}, "unit": "s",
+      "targets": [
+        {"ref": "A", "datasource": "prometheus", "legend": "p50",
+         "expr": "histogram_quantile(0.50, sum by (le) (rate(http_server_duration_seconds_bucket{service=\"$service\",env=\"$env\"}[$__rate_interval])))"},
+        {"ref": "B", "datasource": "prometheus", "legend": "p95",
+         "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_duration_seconds_bucket{service=\"$service\",env=\"$env\"}[$__rate_interval])))"},
+        {"ref": "C", "datasource": "prometheus", "legend": "p99",
+         "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_duration_seconds_bucket{service=\"$service\",env=\"$env\"}[$__rate_interval])))"}
+      ],
+      "exemplars": {"enabled": true, "datasource": "tempo"}
+    },
+
+    {
+      "id": "saturation", "type": "timeseries", "title": "Saturation",
+      "grid": {"x": 0, "y": 6, "w": 4, "h": 3},
+      "targets": [
+        {"ref": "A", "datasource": "prometheus", "legend": "CPU",
+         "expr": "avg(rate(process_cpu_seconds_total{service=\"$service\"}[5m]))"},
+        {"ref": "B", "datasource": "prometheus", "legend": "Heap",
+         "expr": "avg(process_resident_memory_bytes{service=\"$service\"}) / avg(container_spec_memory_limit_bytes{service=\"$service\"})"},
+        {"ref": "C", "datasource": "prometheus", "legend": "DB pool in use",
+         "expr": "avg(db_client_connections_usage{service=\"$service\",state=\"used\"}) / avg(db_client_connections_max{service=\"$service\"})"}
+      ],
+      "description": "Pool usage sits here because pool exhaustion looks like latency everywhere else."
+    },
+    {
+      "id": "deps", "type": "dependencyTable", "title": "Downstream health",
+      "grid": {"x": 4, "y": 6, "w": 4, "h": 3},
+      "targets": [{"ref": "A", "datasource": "prometheus",
+        "expr": "sum by (peer_service) (rate(http_client_duration_seconds_count{service=\"$service\",http_status_code=~\"5..\"}[5m])) / sum by (peer_service) (rate(http_client_duration_seconds_count{service=\"$service\"}[5m]))"}],
+      "options": {"rowLink": "/watch/${peer_service}"}
+    },
+    {
+      "id": "logvolume", "type": "timeseries", "title": "Log volume by level",
+      "grid": {"x": 8, "y": 6, "w": 4, "h": 3},
+      "targets": [{"ref": "A", "datasource": "loki", "legend": "{{level}}",
+        "expr": "sum by (level) (rate({service=\"$service\",env=\"$env\"} | logfmt [$__auto]))"}],
+      "options": {"stacked": true, "click": "filterLogPanel"}
+    },
+
+    {
+      "id": "patterns", "type": "logPatterns", "title": "Error patterns",
+      "grid": {"x": 0, "y": 9, "w": 6, "h": 5},
+      "targets": [{"ref": "A", "datasource": "loki",
+        "expr": "{service=\"$service\",env=\"$env\"} | level=~\"error|fatal\""}],
+      "options": {"view": "patterns", "expandable": true},
+      "description": "Clustered by Loki's pattern parser. Forty thousand lines become the twelve distinct failures actually present."
+    },
+    {
+      "id": "logs", "type": "logs", "title": "Logs",
+      "grid": {"x": 6, "y": 9, "w": 6, "h": 5},
+      "targets": [{"ref": "A", "datasource": "loki",
+        "expr": "{service=\"$service\",env=\"$env\"} |= \"\""}],
+      "options": {
+        "live": true, "wrap": false, "dedup": "signature",
+        "derivedFields": [
+          {"name": "trace_id", "link": "tempo", "label": "View trace"},
+          {"name": "order_id", "link": null}
+        ]
+      },
+      "description": "Live tail with derived fields. A trace_id in a line is one click from the span tree."
+    },
+
+    {
+      "id": "traces", "type": "traceList", "title": "Slowest and failed traces",
+      "grid": {"x": 0, "y": 14, "w": 12, "h": 4},
+      "targets": [{"ref": "A", "datasource": "tempo",
+        "query": "{ resource.service.name = \"$service\" && (status = error || duration > 1s) }"}],
+      "options": {"columns": ["trace_id", "root_name", "duration", "status", "spans"], "limit": 50}
+    },
+
+    {
+      "id": "copilot", "type": "copilotPanel", "title": "Ask SREAgent",
+      "grid": {"x": 0, "y": 18, "w": 12, "h": 3},
+      "options": {
+        "scope": "$service", "readOnly": true,
+        "suggestions": [
+          "What changed in the last hour?",
+          "Is this us or a dependency?",
+          "Compare this window to the same time yesterday"
+        ]
+      }
+    }
+  ]
+}
