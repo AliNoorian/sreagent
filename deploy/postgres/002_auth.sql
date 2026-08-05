@@ -247,11 +247,11 @@ CROSS JOIN (VALUES
 WHERE o.slug = 'main';
 
 INSERT INTO folders (org_id, slug, title)
-SELECT id, f.slug, f.title FROM orgs
+SELECT o.id, f.slug, f.title FROM orgs AS o
 CROSS JOIN (VALUES
     ('command',  'Command · fleet and SLO management'),
     ('watch',    'Watch · service monitoring'),
     ('alerts',   'Alerts · firing, silences and on-call'),
     ('team',     'Team dashboards')
 ) AS f(slug, title)
-WHERE slug = 'main';
+WHERE o.slug = 'main';
