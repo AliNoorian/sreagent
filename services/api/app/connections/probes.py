@@ -80,9 +80,12 @@ async def probe_connection(
     checked_at = datetime.now(timezone.utc)
     started = perf_counter()
     try:
-        base = await validate_outbound_target(connection["url"])
+        settings = connection.get("settings") or {}
+        base = await validate_outbound_target(
+            connection["url"], list(settings.get("allowed_cidrs") or [])
+        )
         path, _format = _PROBES[connection["kind"]]
-        timeout = float((connection.get("settings") or {}).get("timeout_s", 10))
+        timeout = float(settings.get("timeout_s", 10))
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(timeout, connect=min(timeout, 5)),
             verify=tls_context(connection),

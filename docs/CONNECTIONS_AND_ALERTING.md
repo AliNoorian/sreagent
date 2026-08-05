@@ -25,43 +25,41 @@ probe uses `GET /api/health`. Managed query execution currently covers
 Prometheus-compatible and Loki-compatible sources; Alertmanager uses its
 dedicated API, while Tempo trace querying remains pre-alpha.
 
-## Existing installation
+## Installation and upgrades
 
-Fresh databases run every SQL file in `deploy/postgres/` automatically. For a
-running installation with an existing Postgres volume, back up Postgres and
-apply the new migration once:
+The API applies versioned SQL migrations under an advisory lock whenever it
+starts. This works for both fresh databases and existing Postgres volumes, so
+operators do not run individual migration files by hand. Back up Postgres
+before upgrading, pull the new version, and rebuild:
 
 ```bash
 docker compose exec -T postgres \
-  pg_dump -U sreagent -d sreagent -Fc > sreagent-before-management.dump
-
-docker compose exec -T postgres \
-  psql -v ON_ERROR_STOP=1 -U sreagent -d sreagent \
-  < deploy/postgres/003_connections_alerting.sql
+  pg_dump -U sreagent -d sreagent -Fc > sreagent-before-upgrade.dump
+docker compose up -d --build
 ```
 
-Then rebuild the API, monitor, and web services:
-
-```bash
-docker compose up -d --build api monitor web
-```
+The migration ledger is idempotent, and concurrent API replicas cannot apply
+the same migration twice.
 
 ## Internal endpoints and SSRF policy
 
 Public destinations are accepted. Loopback, link-local, instance-metadata,
 multicast, and private/reserved addresses are blocked unless an administrator
-allowlists the exact private network. Instance-metadata and loopback remain
-blocked even under a broad allowlist.
+allowlists the exact private network on that connection or notification
+channel. Instance-metadata and loopback remain blocked even under a broad
+allowlist.
 
-For the example endpoints:
+For `http://10.1.16.12:9090`, enter this in the connection editor:
 
-```env
-SREAGENT_OUTBOUND_ALLOW_CIDRS=10.1.16.12/32
-GRAFANA_URL=http://10.1.16.12:8585
+```text
+URL:                   http://10.1.16.12:9090
+Allowed private CIDRs: 10.1.16.12/32
 ```
 
-Use the narrowest practical CIDR. The bundled Docker service names are already
-listed in `SREAGENT_OUTBOUND_ALLOW_HOSTS`.
+Use the narrowest practical CIDR. The bundled Docker service names are
+allowlisted automatically. A global `SREAGENT_OUTBOUND_ALLOW_CIDRS` deployment
+override remains available for legacy automation, but per-resource dashboard
+allowlists are safer and do not require a container restart.
 
 Redirects are never followed. If a test reports a redirect, store the final
 service URL. User information, query strings, and fragments are rejected in
@@ -69,11 +67,15 @@ base URLs, so credentials cannot accidentally land in logs.
 
 ## Credential encryption and rotation
 
-`SREAGENT_SECRET_KEY` encrypts connection and notification secrets with
-authenticated encryption before they reach Postgres. Notification destination
-URLs are encrypted too because Slack-, Teams-, and vendor-style webhook paths
-often contain credentials. Saved channels return only a redacted origin.
-Production deployments should use a mounted file:
+On a zero-configuration start, SREAgent generates an encryption key in a
+dedicated persistent Docker volume. It encrypts connection and notification
+secrets with authenticated encryption before they reach Postgres. Notification
+destination URLs are encrypted too because Slack-, Teams-, and vendor-style
+webhook paths often contain credentials. Saved channels return only a redacted
+origin.
+
+Production deployments should replace the generated volume with a key from a
+secret manager by setting a mounted file path:
 
 ```env
 SREAGENT_SECRET_KEY_FILE=/run/secrets/sreagent/control-plane-key
@@ -92,26 +94,14 @@ Alertmanager still owns grouping, inhibition, and primary paging. The
 SREAgent webhook is an additional route for custom channels, so native paging
 continues if SREAgent is unavailable.
 
-Create the same random token in the API and Alertmanager secret mounts:
+The bundled Compose stack generates a dedicated webhook token, mounts only
+that token into Alertmanager, and installs the SREAgent receiver automatically.
+There is nothing to copy into `.env`.
 
-```bash
-mkdir -p secrets
-openssl rand -hex 32 > secrets/alert-webhook-token
-chmod 700 secrets
-# Bind-mounted containers run as non-root; the protected directory controls
-# host access while the read-only file remains readable inside both containers.
-chmod 644 secrets/alert-webhook-token
-```
-
-Set:
-
-```env
-SREAGENT_ALERT_WEBHOOK_TOKEN_FILE=/run/secrets/sreagent/alert-webhook-token
-SREAGENT_ALERT_WEBHOOK_ORG=main
-```
-
-Mount `./secrets:/run/secrets/sreagent:ro` into Alertmanager, then add this
-catch-all child route *before* the existing specific routes:
+For an external Alertmanager, create a shared token in your secret manager,
+mount it into the API and Alertmanager, set the corresponding
+`SREAGENT_ALERT_WEBHOOK_TOKEN_FILE` deployment override, and add this catch-all
+child route *before* the existing specific routes:
 
 ```yaml
 route:
@@ -189,6 +179,8 @@ must never receive a mixed group.
 
 | Purpose | Endpoint |
 |---|---|
+| Installation checklist | `/v1/admin/setup` |
+| LLM provider save/test | `/v1/admin/llm`, `/v1/admin/llm/test` |
 | Connections CRUD | `/v1/admin/connections` |
 | Connection test/default | `/v1/admin/connections/{id}/test`, `/default` |
 | Managed Prometheus/Loki query | `/v1/datasources/{uid}/query` |

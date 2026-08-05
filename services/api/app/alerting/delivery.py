@@ -105,7 +105,10 @@ async def execute_channel(
 ) -> DeliveryResult:
     started = perf_counter()
     try:
-        url = await validate_outbound_target(channel["config"]["url"])
+        url = await validate_outbound_target(
+            channel["config"]["url"],
+            list(channel["config"].get("allowed_cidrs") or []),
+        )
         body = render_template(channel["config"]["body_template"], payload).encode("utf-8")
         # Reuse the same auth/header implementation as managed connections.
         auth_shape = {

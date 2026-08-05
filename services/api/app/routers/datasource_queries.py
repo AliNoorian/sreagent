@@ -65,7 +65,10 @@ async def query(
     if connection is None or not connection["enabled"]:
         raise HTTPException(404, "Enabled datasource not found.")
     try:
-        await validate_outbound_target(connection["url"])
+        await validate_outbound_target(
+            connection["url"],
+            list(connection["settings"].get("allowed_cidrs") or []),
+        )
     except OutboundPolicyError as exc:
         raise HTTPException(422, str(exc)) from exc
 

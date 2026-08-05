@@ -1,74 +1,82 @@
 .DEFAULT_GOAL := help
 SHELL := /bin/bash
+DOCKER_COMPOSE ?= $(shell if docker compose version >/dev/null 2>&1; then \
+	echo "docker compose"; elif command -v docker-compose >/dev/null 2>&1; then \
+	echo "docker-compose"; fi)
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
 
-up: .env ## Start the full stack
-	docker compose up -d --build
+compose-check:
+	@if [ -z "$(strip $(DOCKER_COMPOSE))" ]; then \
+		echo "Docker Compose is required. Install the Docker Compose plugin or docker-compose."; \
+		exit 1; \
+	fi
+
+up: compose-check ## Start the full stack; .env is optional
+	$(DOCKER_COMPOSE) up -d --build
 	@$(MAKE) --no-print-directory wait
 	@echo "SREAgent is up:  http://localhost:3000"
 
 .env:
-	cp .env.example .env && echo "Wrote .env from .env.example — review the model plane settings."
+	cp .env.example .env && echo "Wrote optional overrides to .env."
 
 wait: ## Block until the API reports ready
-	@until curl -fsS localhost:8080/healthz >/dev/null 2>&1; do sleep 2; done
+	@for attempt in $$(seq 1 90); do \
+		if curl -fsS localhost:8080/healthz >/dev/null 2>&1; then exit 0; fi; \
+		sleep 2; \
+	done; \
+	echo "SREAgent did not become healthy within three minutes."; \
+	$(DOCKER_COMPOSE) ps; \
+	exit 1
 
 evals: ## Replay recorded incidents against the copilot and score the answers
-	docker compose exec -T copilot python -m evals.run --cases evals/cases
+	$(DOCKER_COMPOSE) exec -T copilot python -m evals.run --cases evals/cases
 
-llm-check: .env ## Validate the configured /v1 endpoint, API key and model
-	docker compose run --rm --no-deps copilot python -m app.llm_check
+llm-check: ## Show redacted model readiness; run the live test in Admin → LLM provider
+	@curl -fsS http://127.0.0.1:8081/v1/llm/status
 
-upgrade-management: ## Apply managed-connections/alerting migration to an existing DB
-	docker compose exec -T postgres \
-		psql -v ON_ERROR_STOP=1 -U sreagent -d sreagent \
-		< deploy/postgres/003_connections_alerting.sql
+upgrade-management: ## Rebuild services; the API applies pending migrations automatically
+	$(DOCKER_COMPOSE) up -d --build api monitor copilot web
 
 logs: ## Tail everything
-	docker compose logs -f --tail=100
+	$(DOCKER_COMPOSE) logs -f --tail=100
 
 down: ## Stop, keep data
-	docker compose down
+	$(DOCKER_COMPOSE) down
 
 nuke: ## Stop and delete all data
-	docker compose down -v
+	$(DOCKER_COMPOSE) down -v
 
-.PHONY: help up wait evals llm-check upgrade-management logs down nuke
+.PHONY: help compose-check up wait evals llm-check upgrade-management logs down nuke
 
 rules: ## Regenerate Prometheus SLO rules from the catalog and hot-reload
-	docker compose restart ruler
+	$(DOCKER_COMPOSE) restart ruler
 	@echo "Ruler restarted; it will regenerate rules and reload Prometheus."
 
-users: ## Print the bootstrap admin credentials
-	docker compose logs api | grep -m1 "bootstrap administrator"
+users: ## Print the one-time owner setup token
+	$(DOCKER_COMPOSE) logs bootstrap-secrets
 
 target-env: ## Create the per-host target-runtime environment file
 	@test -f deploy/target-runtime/.env || \
 		cp deploy/target-runtime/.env.example deploy/target-runtime/.env
 	@echo "Review deploy/target-runtime/.env and set this host's stable TARGET_ID."
 
-target-config: deploy/target-runtime/.env ## Validate the target-runtime Compose model
-	docker compose --env-file deploy/target-runtime/.env \
-		-f deploy/target-runtime/docker-compose.yml config --quiet
+target-config: compose-check ## Validate the target-runtime Compose model; .env is optional
+	cd deploy/target-runtime && $(DOCKER_COMPOSE) config --quiet
 
-target-up: deploy/target-runtime/.env ## Start host, container, log and OTLP collectors
+target-up: ## Start host, container, log and OTLP collectors; .env is optional
 	@$(MAKE) --no-print-directory target-config
-	docker compose --env-file deploy/target-runtime/.env \
-		-f deploy/target-runtime/docker-compose.yml up -d
+	cd deploy/target-runtime && $(DOCKER_COMPOSE) up -d
 
 target-logs: ## Follow target-runtime collector logs
-	docker compose --env-file deploy/target-runtime/.env \
-		-f deploy/target-runtime/docker-compose.yml logs -f --tail=100
+	cd deploy/target-runtime && $(DOCKER_COMPOSE) logs -f --tail=100
 
 target-down: ## Stop target-runtime collectors and retain their state
-	docker compose --env-file deploy/target-runtime/.env \
-		-f deploy/target-runtime/docker-compose.yml down
+	cd deploy/target-runtime && $(DOCKER_COMPOSE) down
 
 deploy/target-runtime/.env:
 	cp deploy/target-runtime/.env.example $@
-	@echo "Created $@; set TARGET_ID and central endpoints, then rerun the command."
-	@false
+	@echo "Created $@. It starts safely with local defaults; replace the central endpoints before production use."
 
 .PHONY: rules users target-env target-config target-up target-logs target-down
