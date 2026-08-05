@@ -303,14 +303,6 @@ services:
       - "${SREAGENT_WEB_BIND_ADDRESS:-0.0.0.0}:3000:3000"
     depends_on: [api, copilot]
 
-  faultbox:
-    profiles: ["demo"]
-    build: ./demo/faultbox
-    environment:
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otelcol:4317
-      OTEL_SERVICE_NAME: checkout
-    ports: ["8090:8090"]
-
 volumes:
   bootstrap-secret-key: {}
   bootstrap-setup-token: {}
