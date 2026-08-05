@@ -29,6 +29,9 @@ apply: ## Reconcile catalog/ and dashboards/ into the running install
 evals: ## Replay recorded incidents against the copilot and score the answers
 	docker compose exec -T copilot python -m evals.run --cases evals/cases
 
+llm-check: .env ## Validate the configured /v1 endpoint, API key and model
+	docker compose run --rm --no-deps copilot python -m app.llm_check
+
 logs: ## Tail everything
 	docker compose logs -f --tail=100
 
@@ -38,7 +41,7 @@ down: ## Stop, keep data
 nuke: ## Stop and delete all data
 	docker compose down -v
 
-.PHONY: help up wait demo chaos apply evals logs down nuke
+.PHONY: help up wait demo chaos apply evals llm-check logs down nuke
 
 rules: ## Regenerate Prometheus SLO rules from the catalog and hot-reload
 	docker compose exec -T ruler python -m ruler render --out /rules/slo.yml

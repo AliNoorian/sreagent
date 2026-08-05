@@ -753,6 +753,110 @@ inhibit: page suppresses ticket
 }
 
 /* --- Admin ---------------------------------------------------------------- */
+function LLMProviderPanel() {
+  const [status, setStatus] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [adminToken, setAdminToken] = useState("");
+  const [testResult, setTestResult] = useState("");
+  const [testing, setTesting] = useState(false);
+
+  const loadStatus = async () => {
+    setLoading(true);
+    try {
+      const response = await fetch("/copilot-api/v1/llm/status", {
+        headers: { Accept: "application/json" },
+      });
+      const body = await response.json();
+      setStatus({ ...body, ok: response.ok });
+    } catch {
+      setStatus({
+        ok: false,
+        configured: false,
+        reason: "copilot runtime is not reachable from this preview",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { loadStatus(); }, []);
+
+  const testConnection = async () => {
+    if (!adminToken) {
+      setTestResult("Enter the SREAgent admin token first.");
+      return;
+    }
+    setTesting(true);
+    setTestResult("");
+    try {
+      const response = await fetch("/copilot-api/v1/llm/test", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${adminToken}`,
+        },
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || `HTTP ${response.status}`);
+      const modelState = body.model_available === false ? "model not listed" : "model available";
+      setTestResult(`Connected in ${body.latency_ms}ms · ${modelState}`);
+      await loadStatus();
+    } catch (error) {
+      setTestResult(`Connection failed · ${error.message}`);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const configured = status?.configured === true;
+  const statusColor = configured ? C.mint : status?.ok === false ? C.rose : C.dim;
+  const field = (label, value) => (
+    <label key={label}>
+      <Label style={{ marginBottom: 6 }}>{label}</Label>
+      <input value={value} readOnly style={{ ...inputStyle, color: C.muted }} />
+    </label>
+  );
+
+  return (
+    <Panel title="LLM provider" style={{ gridColumn: "span 2" }}
+      right={
+        <span style={{ font: `500 9.5px ${MONO}`, color: statusColor }}>
+          {loading ? "checking…" : configured ? "configured" : "needs configuration"}
+        </span>
+      }
+      note="Runtime values come from LLM_BASE_URL, LLM_MODEL and LLM_API_KEY or LLM_API_KEY_FILE. The provider key never reaches the browser.">
+      <div style={{ display: "grid", gridTemplateColumns: ".8fr 1.5fr 1.2fr", gap: 10 }}>
+        {field("provider", status?.provider || "openai_compatible")}
+        {field("custom /v1 base URL", status?.base_url || "https://llm.example.com/v1")}
+        {field("model", status?.model || "your-tool-capable-model")}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 10,
+        alignItems: "end", marginTop: 11 }}>
+        {field("provider API key", status?.api_key_configured ? "Configured ••••••••••••" : "Not configured")}
+        <label>
+          <Label style={{ marginBottom: 6 }}>SREAgent admin token</Label>
+          <input type="password" value={adminToken}
+            onChange={(event) => setAdminToken(event.target.value)}
+            autoComplete="off" placeholder="Required only for connection test"
+            style={inputStyle} />
+        </label>
+        <Btn kind="primary" disabled={testing || !configured} onClick={testConnection}
+          style={{ minWidth: 142, height: 37 }}>
+          {testing ? "Testing…" : "Test connection"}
+        </Btn>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10,
+        minHeight: 18, font: `400 10.5px ${MONO}`, color: testResult.startsWith("Connected") ? C.mint : C.gold }}>
+        <span>{testResult || status?.reason || "Bearer authentication · TLS verification · bounded retries"}</span>
+        <button onClick={loadStatus} style={{ marginLeft: "auto", background: "none",
+          border: "none", color: C.ice, font: `500 10px ${MONO}`, cursor: "pointer" }}>
+          refresh status
+        </button>
+      </div>
+    </Panel>
+  );
+}
+
 function Admin() {
   return (
     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, alignItems: "start" }}>
@@ -795,6 +899,8 @@ eng-*   → main / editor
 *       → main / viewer`}</pre>
         </div>
       </Panel>
+
+      <LLMProviderPanel />
 
       <Panel title="Teams and permissions" ds="pg" style={{ gridColumn: "span 2" }}>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 2fr .8fr", gap: 8,
