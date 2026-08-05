@@ -578,6 +578,14 @@ function GlobalAsk({ can, context, onClose, onConfigure }) {
       setFeedback("Enter a question with at least three characters.");
       return;
     }
+    if (llm.loading) {
+      setFeedback("Wait while SREAgent verifies the LLM connection.");
+      return;
+    }
+    if (!llm.configured) {
+      setFeedback(llm.reason || "Connect an LLM provider before investigating.");
+      return;
+    }
     if (!can("Editor") || run.status === "running") return;
     const controller = new AbortController();
     controllerRef.current = controller;
