@@ -36,7 +36,7 @@ from .base import Datasource, DatasourceError, Field_, Frame, Kind, QueryRequest
 
 try:
     from promql_parser import parse as parse_promql
-    from promql_parser import Matcher, Matchers, MatchOp, VectorSelector, walk
+    from promql_parser import Matcher, Matchers, MatchOp, VectorSelector, transform
     PARSER_AVAILABLE = True
 except ImportError:  # pragma: no cover
     PARSER_AVAILABLE = False
@@ -69,16 +69,43 @@ class PrometheusDatasource(Datasource):
 
         def apply_tenant(node):
             if isinstance(node, VectorSelector):
-                matchers = [
-                    matcher
-                    for matcher in node.matchers.matchers
-                    if matcher.name != tenancy.label
-                ]
-                matchers.append(Matcher(MatchOp.Equal, tenancy.label, tenancy.value))
-                node.matchers = Matchers(matchers)
+                def scoped(matchers):
+                    result = [
+                        matcher
+                        for matcher in matchers
+                        if matcher.name != tenancy.label
+                    ]
+                    result.append(
+                        Matcher(MatchOp.Equal, tenancy.label, tenancy.value)
+                    )
+                    return result
 
-        walk(ast, pre_visit=apply_tenant)
-        return str(ast)
+                replacement_matchers = Matchers(
+                    scoped(node.matchers.matchers)
+                )
+                if node.matchers.or_matchers:
+                    replacement_matchers = replacement_matchers.with_or_matchers(
+                        [scoped(group) for group in node.matchers.or_matchers]
+                    )
+
+                # promql-parser AST nodes are immutable during traversal. Build
+                # and parse a replacement selector while retaining @/offset
+                # modifiers exactly as the parser formatted them.
+                current = str(node)
+                prefix = f"{node.name or ''}{node.matchers}"
+                if not current.startswith(prefix):
+                    raise DatasourceError(
+                        "Prometheus selector could not be scoped safely.",
+                        datasource=self.name,
+                        retryable=False,
+                    )
+                suffix = current[len(prefix):]
+                return parse_promql(
+                    f"{node.name or ''}{replacement_matchers}{suffix}"
+                )
+
+        scoped_ast = transform(ast, pre_visit=apply_tenant)
+        return str(scoped_ast)
 
     # -- queries -----------------------------------------------------------
     async def query_range(self, req: QueryRequest, tenancy: Tenancy) -> Frame:
