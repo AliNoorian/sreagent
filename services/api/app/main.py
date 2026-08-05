@@ -22,6 +22,7 @@ from .routers import (
     connections,
     datasource_queries,
     fleet,
+    investigations,
     model_provider,
     query,
     setup,
@@ -61,6 +62,7 @@ app.include_router(model_provider.router, prefix="/v1", tags=["model"])
 app.include_router(setup.router, prefix="/v1", tags=["setup"])
 app.include_router(users.router, prefix="/v1", tags=["users"])
 app.include_router(fleet.router, prefix="/v1", tags=["fleet"])
+app.include_router(investigations.router, prefix="/v1", tags=["copilot"])
 app.include_router(alerting.router, prefix="/v1", tags=["alerting"])
 app.include_router(datasource_queries.router, prefix="/v1", tags=["query"])
 app.include_router(query.router, prefix="/v1", tags=["query"])

@@ -41,9 +41,9 @@ sends a token-authenticated heartbeat. It does not mount the Docker socket. See
 **Control plane (Postgres + pgvector).** Low volume, human-curated, must not be
 lost: orgs, users, teams, permissions, folders, the service catalog, SLO
 definitions, dashboards, incidents, timelines, managed connections, registered
-servers, agent inventories, bounded heartbeat history, and implemented audit
-records. The schema also reserves model-run and embedding
-storage for the pre-alpha investigation path. Small enough to back up with
+servers, agent inventories, bounded heartbeat history, authenticated model
+runs, and implemented audit records. The schema also reserves embedding
+storage for institutional-memory retrieval. Small enough to back up with
 standard Postgres tooling; restore time depends on the operator's tested
 backup design.
 
@@ -132,32 +132,38 @@ worker, or Postgres is unavailable.
 ```
 alert or human question
    ↓
-context assembly   catalog entry, active alert, incident timeline, frozen now
+context assembly   current view/service, catalog entry, frozen current time
    ↓
-bounded loop       ≤12 steps, ≤180s wall clock, tools run concurrently per step
+bounded loop       ≤12 steps, ≤16 tool calls, ≤180s; at most 4 tools per step
    ↓
-tool calls         9 read-only tools, each returns its own SQL
+tool calls         8 bounded evidence tools + 1 non-executing action proposal
    ↓
 output contract    IMPACT / CHANGED / HYPOTHESES / RULED OUT / GAPS / NEXT
    ↓
-persist            intended: copilot_runs + incident timeline
+persist            copilot_runs + audit outcome
 ```
 
 If the budget runs out, the loop asks for a partial answer rather than
 returning nothing. A responder with three-quarters of an investigation is
 better off than one with an error message.
 
-This is currently the standalone agent/evaluation design. Provider
-configuration and testing are connected to the dashboard, but the
-authenticated run API, production persistence context, SSE route, and
-dashboard action are still pre-alpha.
+The browser starts this path through the session- and CSRF-protected control
+plane. The API checks `copilot:run`, creates the PostgreSQL row first, and
+proxies an internal-token-authenticated SSE stream from the copilot. Every tool
+call returns to the control plane with that run id; organisation and tenant are
+loaded from PostgreSQL rather than accepted from the model. PromQL and LogQL
+therefore use the same tenant enforcement as dashboard queries. Cancelling the
+browser stream cancels the agent task and records the run as cancelled.
+
+Automatic attachment of proposals to an active incident timeline remains a
+separate human-approved workflow. Ask SREAgent never mutates telemetry systems.
 
 ### Why narrow tools instead of `run_sql`
 
 Given raw SQL, models write full table scans, forget the time filter, and
 produce technically-correct answers to questions nobody asked. `compare_window`
 encodes what an experienced SRE actually does — this window vs 24h ago vs 7d
-ago, grouped by something — and gets a useful answer in one call. Tool design
+ago — and gets a useful answer in one call. Tool design
 is where most of the quality lives; the model is the smaller variable.
 
 ## Failure modes we accept

@@ -14,6 +14,7 @@ What makes the output trustworthy is not the loop, it is the contract:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import time
@@ -53,11 +54,21 @@ class Investigation:
 
 
 class Agent:
-    def __init__(self, llm: LLM, ctx, max_steps: int = 12, wall_clock_s: int = 180):
+    def __init__(
+        self,
+        llm: LLM,
+        ctx,
+        max_steps: int = 12,
+        wall_clock_s: int = 180,
+        max_tool_calls: int = 16,
+        max_tool_calls_per_step: int = 4,
+    ):
         self.llm = llm
         self.ctx = ctx
         self.max_steps = max_steps
         self.wall_clock_s = wall_clock_s
+        self.max_tool_calls = max_tool_calls
+        self.max_tool_calls_per_step = max_tool_calls_per_step
 
     async def investigate(self, question: str, context: dict | None = None) -> Investigation:
         run = Investigation(question=question)
@@ -68,14 +79,26 @@ class Agent:
             {"role": "system", "content": self._situation(context or {})},
             {"role": "user", "content": question},
         ]
-        tools = schemas(include_mutating=not self.ctx.read_only or bool(self.ctx.incident_id))
+        tools = schemas(
+            include_mutating=not self.ctx.read_only or bool(self.ctx.incident_id),
+            allowed=getattr(self.ctx, "available_tools", None),
+        )
+        tool_calls_used = 0
 
         for n in range(1, self.max_steps + 1):
-            if time.perf_counter() - started > self.wall_clock_s:
+            remaining = self.wall_clock_s - (time.perf_counter() - started)
+            if remaining <= 0:
                 run.stopped_because = "wall-clock budget exhausted"
                 break
 
-            completion = await self.llm.complete(messages, tools)
+            try:
+                completion = await asyncio.wait_for(
+                    self.llm.complete(messages, tools),
+                    timeout=remaining,
+                )
+            except asyncio.TimeoutError:
+                run.stopped_because = "wall-clock budget exhausted"
+                break
             run.prompt_tokens += completion.prompt_tokens
             run.output_tokens += completion.output_tokens
 
@@ -84,28 +107,73 @@ class Agent:
                 run.steps.append(Step(n=n, kind="answer", ms=completion.latency_ms))
                 break
 
+            available = self.max_tool_calls - tool_calls_used
+            calls = completion.tool_calls[
+                : min(self.max_tool_calls_per_step, max(available, 0))
+            ]
+            if not calls:
+                run.stopped_because = "tool-call budget exhausted"
+                break
+            tool_calls_used += len(calls)
+
             messages.append({
                 "role": "assistant",
                 "content": completion.text or None,
                 "tool_calls": [
                     {"id": c.id, "type": "function",
                      "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
-                    for c in completion.tool_calls
+                    for c in calls
                 ],
             })
 
             # Independent tools run concurrently. On a page, ten seconds of
             # sequential round-trips is ten seconds nobody has.
-            results = await asyncio.gather(
-                *(self._run_tool(call) for call in completion.tool_calls),
-                return_exceptions=True,
-            )
+            for call in calls:
+                await self._publish(
+                    {
+                        "type": "tool_start",
+                        "step": n,
+                        "tool": call.name,
+                    }
+                )
+            remaining = self.wall_clock_s - (time.perf_counter() - started)
+            if remaining <= 0:
+                run.stopped_because = "wall-clock budget exhausted"
+                break
+            try:
+                results = await asyncio.wait_for(
+                    asyncio.gather(
+                        *(self._run_tool(call) for call in calls),
+                        return_exceptions=True,
+                    ),
+                    timeout=remaining,
+                )
+            except asyncio.TimeoutError:
+                run.stopped_because = "wall-clock budget exhausted"
+                for call in calls:
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": json.dumps(
+                            {"error": "Tool execution exceeded the run budget."}
+                        ),
+                    })
+                break
 
-            for call, result in zip(completion.tool_calls, results):
+            for call, result in zip(calls, results):
                 if isinstance(result, Exception):
                     payload = {"error": f"{type(result).__name__}: {result}"}
                     run.steps.append(Step(n=n, kind="error", tool=call.name, args=call.arguments,
                                           result_summary=payload["error"]))
+                    await self._publish(
+                        {
+                            "type": "tool_result",
+                            "step": n,
+                            "tool": call.name,
+                            "ok": False,
+                            "summary": payload["error"],
+                        }
+                    )
                 else:
                     payload = result
                     run.steps.append(Step(
@@ -117,6 +185,17 @@ class Agent:
                             "tool": call.name, "query": payload["query"],
                             "note": payload.get("note"), "rows": payload.get("rows"),
                         })
+                    await self._publish(
+                        {
+                            "type": "tool_result",
+                            "step": n,
+                            "tool": call.name,
+                            "ok": not bool(payload.get("error")),
+                            "summary": payload.get("error")
+                            or _summarise(payload),
+                            "query": payload.get("query"),
+                        }
+                    )
                 messages.append({
                     "role": "tool", "tool_call_id": call.id,
                     "content": json.dumps(payload, default=str)[:12_000],
@@ -127,20 +206,38 @@ class Agent:
         if not run.answer:
             # Never leave the responder with nothing. Ask for a partial answer
             # using whatever evidence was gathered before the budget ran out.
-            messages.append({
-                "role": "user",
-                "content": "Budget reached. Summarise what you established, what you ruled "
-                           "out, and the single next check you would run. Do not call tools.",
-            })
-            final = await self.llm.complete(messages, tools=[])
-            run.answer = final.text
-            run.output_tokens += final.output_tokens
+            remaining = self.wall_clock_s - (time.perf_counter() - started)
+            if remaining > 0:
+                messages.append({
+                    "role": "user",
+                    "content": "Budget reached. Summarise what you established, what you ruled "
+                               "out, and the single next check you would run. Do not call tools.",
+                })
+                try:
+                    final = await asyncio.wait_for(
+                        self.llm.complete(messages, tools=[]),
+                        timeout=remaining,
+                    )
+                    run.answer = final.text
+                    run.prompt_tokens += final.prompt_tokens
+                    run.output_tokens += final.output_tokens
+                except asyncio.TimeoutError:
+                    run.stopped_because = "wall-clock budget exhausted"
+            if not run.answer:
+                run.answer = (
+                    "The investigation reached its execution budget before the "
+                    "model produced a final answer. Review the evidence below and "
+                    "retry with a narrower question."
+                )
 
         run.total_ms = int((time.perf_counter() - started) * 1000)
         await self.ctx.persist_run(run)
         return run
 
     async def _run_tool(self, call: ToolCall) -> dict:
+        allowed = getattr(self.ctx, "available_tools", None)
+        if allowed is not None and call.name not in allowed:
+            return {"error": f"Tool {call.name} is not available in live investigations."}
         tool = REGISTRY.get(call.name)
         if tool is None:
             return {"error": f"No such tool: {call.name}. Available: {', '.join(REGISTRY)}"}
@@ -149,10 +246,20 @@ class Agent:
         args = {k: v for k, v in call.arguments.items() if k != "_unparsed"}
         return await tool.handler(self.ctx, **args)
 
+    async def _publish(self, event: dict) -> None:
+        callback = getattr(self.ctx, "on_step", None)
+        if callback is None:
+            return
+        result = callback(event)
+        if inspect.isawaitable(result):
+            await result
+
     def _situation(self, context: dict) -> str:
         """Front-load the facts the model would otherwise burn three tool calls
         discovering: what service, what alert, what the catalog says about it."""
         lines = ["## Situation"]
+        if view := context.get("view"):
+            lines.append(f"Console view: {view}.")
         if service := context.get("service"):
             lines.append(f"Service under investigation: {service}")
             if spec := context.get("catalog"):
@@ -174,17 +281,44 @@ class Agent:
     async def stream(self, question: str, context: dict | None = None) -> AsyncIterator[dict]:
         """SSE for the UI. Emits one event per step so the engineer watches the
         investigation happen and can stop it when it goes somewhere useless."""
-        queue: asyncio.Queue = asyncio.Queue()
-        self.ctx.on_step = queue.put_nowait
+        queue: asyncio.Queue = asyncio.Queue(maxsize=100)
+        previous_callback = getattr(self.ctx, "on_step", None)
+
+        def publish(event: dict) -> None:
+            if not queue.full():
+                queue.put_nowait(event)
+
+        self.ctx.on_step = publish
         task = asyncio.create_task(self.investigate(question, context))
-        while not task.done() or not queue.empty():
-            try:
-                yield await asyncio.wait_for(queue.get(), timeout=0.5)
-            except asyncio.TimeoutError:
-                yield {"type": "heartbeat"}
-        run = await task
-        yield {"type": "done", "answer": run.answer, "evidence": run.evidence,
-               "steps": len(run.steps), "ms": run.total_ms}
+        try:
+            while not task.done() or not queue.empty():
+                if not queue.empty():
+                    yield queue.get_nowait()
+                    continue
+                if task.done():
+                    break
+
+                queued = asyncio.create_task(queue.get())
+                done, _pending = await asyncio.wait(
+                    {queued, task},
+                    timeout=10,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if queued in done:
+                    yield queued.result()
+                else:
+                    queued.cancel()
+                    await asyncio.gather(queued, return_exceptions=True)
+                if not done:
+                    yield {"type": "heartbeat"}
+            run = await task
+            yield {"type": "done", "answer": run.answer, "evidence": run.evidence,
+                   "steps": len(run.steps), "ms": run.total_ms}
+        finally:
+            self.ctx.on_step = previous_callback
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
 
 def _summarise(payload: dict[str, Any]) -> str:

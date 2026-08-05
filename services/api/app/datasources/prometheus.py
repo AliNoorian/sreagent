@@ -130,8 +130,43 @@ class PrometheusDatasource(Datasource):
             )
 
         # One time field shared by all series, then one number field per series.
-        # Prometheus can return ragged series when a target comes and goes, so
-        # align onto a common grid instead of trusting the lengths to match.
+        # Instant vectors contain one sample per series and must not be aligned
+        # onto a range grid: Prometheus normally timestamps that sample a few
+        # milliseconds before the caller's requested end time.
+        if req.instant:
+            sample_times = [
+                float(series["value"][0])
+                for series in result
+                if isinstance(series.get("value"), list) and len(series["value"]) == 2
+            ]
+            point_time = max(sample_times, default=req.end.timestamp())
+            fields = [
+                Field_(name="time", type="time", values=[int(point_time * 1000)])
+            ]
+            for series in result:
+                raw = series.get("value")
+                value = (
+                    float(raw[1])
+                    if isinstance(raw, list) and len(raw) == 2
+                    else None
+                )
+                fields.append(
+                    Field_(
+                        name=_legend(req.legend, series["metric"]),
+                        type="number",
+                        labels=series["metric"],
+                        values=[value],
+                    )
+                )
+            return Frame(ref_id=req.ref_id, fields=fields, meta={
+                "datasource": self.name, "kind": "prometheus",
+                "executed_query": expr, "instant": True,
+                "series": len(result),
+                "warnings": body.get("warnings", []),
+            })
+
+        # Prometheus can return ragged range series when a target comes and
+        # goes, so align onto a common grid instead of trusting lengths.
         grid = _grid(req.start.timestamp(), req.end.timestamp(), step)
         fields = [Field_(name="time", type="time", values=[int(t * 1000) for t in grid])]
 

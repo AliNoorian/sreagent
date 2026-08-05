@@ -60,8 +60,10 @@ the same screen. See [the fleet guide](docs/FLEET.md).
 
 **Ask SREAgent** is a global, closable panel above the active view, rather than
 being tied to Watch. Closing it leaves a compact reopen action in the top bar.
-Provider configuration is live; the authenticated investigation run itself
-remains clearly marked pre-alpha.
+Editors can start an authenticated live investigation against the current
+view or selected service, watch each bounded evidence tool run, stop the
+stream, and inspect the answer with every executed query. Runs, failures,
+token counts, and tool metadata are retained in PostgreSQL.
 
 ---
 
@@ -272,12 +274,18 @@ remain pre-alpha provisioner work.
 
 ## The copilot cannot touch production
 
-Nine read-only tools through the same gateway a human uses, a hard step budget, and an output contract that forces "here's what I couldn't see" next to the answer. Remediation is a `propose_action` card — command, blast radius, verification — that a human clicks. [ADR 0002](docs/adr/0002-copilot-cannot-write.md) argues why auto-remediation is the wrong trade.
+Eight bounded evidence tools through the same tenant-scoped gateways a human
+uses, plus a non-executing `propose_action` tool, a hard step budget, and an
+output contract that forces "here's what I couldn't see" next to the answer.
+Remediation proposals include the command, blast radius, and verification and
+are retained as part of the run for a human to review.
+[ADR 0002](docs/adr/0002-copilot-cannot-write.md) argues why auto-remediation
+is the wrong trade.
 
-The provider configuration and connection test are live. The investigation
-loop and evaluation harness exist in code, but the authenticated investigation
-API, persistence context, streaming endpoint, and dashboard button are not yet
-wired together.
+The dashboard-managed provider, authenticated run API, PostgreSQL persistence
+context, SSE proxy, cancellation path, and global **Ask SREAgent** panel are
+wired together. The browser receives neither model credentials nor datasource
+credentials; the control plane derives tenancy from the authenticated run.
 
 ## It's measured
 
