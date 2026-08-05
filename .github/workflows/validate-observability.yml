@@ -25,6 +25,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate control-plane API
+        run: |
+          python -m pip install --disable-pip-version-check \
+            -r services/api/requirements.txt
+          PYTHONPATH=services/api \
+            python -m unittest discover -s services/api/tests -v
+          PYTHONPATH=services/api \
+            python -m compileall -q services/api/app
+
+      - name: Validate SLO ruler
+        run: |
+          python -m pip install --disable-pip-version-check \
+            -r services/ruler/requirements.txt
+          PYTHONPATH=services/ruler \
+            python -m unittest discover -s services/ruler/tests -v
+          PYTHONPATH=services/ruler \
+            CATALOG_DIR=catalog/services \
+            python -m ruler render --out /tmp/sreagent-slo.yml
+          install -d /tmp/sreagent-generated
+          cp /tmp/sreagent-slo.yml /tmp/sreagent-generated/slo.yml
+          python -m compileall -q services/ruler
+
       - name: Validate copilot provider
         run: |
           python -m pip install --disable-pip-version-check \
@@ -44,6 +66,31 @@ jobs:
           cp .env.example .env
           docker compose -f docker-compose.yml config --quiet
 
+      - name: Validate Postgres migrations
+        run: |
+          docker run -d --name sreagent-postgres \
+            -e POSTGRES_DB=sreagent \
+            -e POSTGRES_USER=sreagent \
+            -e POSTGRES_PASSWORD=sreagent \
+            pgvector/pgvector:pg16
+          for attempt in $(seq 1 30); do
+            docker exec sreagent-postgres pg_isready -U sreagent && break
+            sleep 1
+          done
+          for migration in deploy/postgres/*.sql; do
+            docker exec -i sreagent-postgres \
+              psql -v ON_ERROR_STOP=1 -U sreagent -d sreagent < "$migration"
+          done
+          docker exec -i sreagent-postgres \
+            psql -v ON_ERROR_STOP=1 -U sreagent -d sreagent \
+            < deploy/postgres/003_connections_alerting.sql
+          test "$(
+            docker exec sreagent-postgres \
+              psql -At -U sreagent -d sreagent \
+              -c "SELECT count(*) FROM permissions WHERE builtin_role='admin' AND scope='admin:alerting' AND action='admin'"
+          )" = "1"
+          docker rm -f sreagent-postgres
+
       - name: Validate target-runtime Compose
         run: |
           docker compose \
@@ -55,6 +102,7 @@ jobs:
           docker run --rm \
             --entrypoint=/bin/promtool \
             -v "$PWD/deploy/prometheus:/etc/prometheus:ro" \
+            -v /tmp/sreagent-generated:/etc/prometheus/generated:ro \
             prom/prometheus:v2.55.0 \
             check config /etc/prometheus/prometheus.yml
           docker run --rm \
@@ -62,6 +110,19 @@ jobs:
             -v "$PWD/deploy/prometheus:/etc/prometheus:ro" \
             prom/prometheus:v2.55.0 \
             check rules /etc/prometheus/rules/target-runtime.yml
+          docker run --rm \
+            --entrypoint=/bin/promtool \
+            -v /tmp/sreagent-slo.yml:/slo.yml:ro \
+            prom/prometheus:v2.55.0 \
+            check rules /slo.yml
+
+      - name: Validate Alertmanager configuration
+        run: |
+          docker run --rm \
+            --entrypoint=/bin/amtool \
+            -v "$PWD/deploy/alertmanager:/etc/alertmanager:ro" \
+            prom/alertmanager:v0.27.0 \
+            check-config /etc/alertmanager/alertmanager.yml
 
       - name: Validate Alloy configuration
         run: |

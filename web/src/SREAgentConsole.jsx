@@ -2,9 +2,8 @@ import React, { useState, useEffect, useMemo } from "react";
 
 /* ===========================================================================
    SREAgent console
-   Sign in (try any password, or use SSO), then switch between the three
-   dashboards. The role picker in the user menu really does gate the UI —
-   drop to Viewer and the silence, acknowledge and admin controls go away.
+   The console uses the control-plane API for authentication, managed
+   connections, Alertmanager operations and notification delivery.
    =========================================================================== */
 
 const MONO = '"SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace';
@@ -18,6 +17,35 @@ const C = {
 
 const PRODUCT_NAME = "SREAgent";
 const PRODUCT_WORDMARK = "SREAGENT";
+const API = "/api/v1";
+
+function cookie(name) {
+  const encoded = `${encodeURIComponent(name)}=`;
+  return document.cookie.split("; ").find((item) => item.startsWith(encoded))
+    ?.slice(encoded.length) || "";
+}
+
+async function apiFetch(path, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  const headers = {
+    Accept: "application/json",
+    ...(options.body ? { "Content-Type": "application/json" } : {}),
+    ...(options.headers || {}),
+  };
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    const csrf = decodeURIComponent(cookie("sreagent_csrf"));
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+  }
+  const response = await fetch(`${API}${path}`, { ...options, method, headers });
+  const body = response.status === 204 ? null : await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = Array.isArray(body?.detail)
+      ? body.detail.map((item) => item.msg).join("; ")
+      : body?.detail || `HTTP ${response.status}`;
+    throw new Error(detail);
+  }
+  return body;
+}
 
 const DS = {
   prom: { label: "PROM", color: C.gold },
@@ -81,7 +109,7 @@ const TRACES = [
   { id: "1a77b0c39e28", root: "POST /checkout/confirm", dur: 1840, status: "ok", spans: 12 },
 ];
 
-const ROLE_RANK = { Viewer: 0, Editor: 1, Admin: 2 };
+const ROLE_RANK = { Viewer: 0, Editor: 1, Admin: 2, Owner: 3 };
 
 /* --- primitives ----------------------------------------------------------- */
 const Label = ({ children, style }) => (
@@ -179,18 +207,42 @@ const Sev = ({ s }) => {
 /* --- login ---------------------------------------------------------------- */
 function Login({ onIn }) {
   const [mode, setMode] = useState("form");
-  const [email, setEmail] = useState("m.okafor@acme.io");
+  const [email, setEmail] = useState("admin");
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [providers, setProviders] = useState([]);
 
-  const submit = () => {
+  useEffect(() => {
+    apiFetch("/auth/providers")
+      .then((body) => setProviders(body.providers || []))
+      .catch(() => setProviders([]));
+  }, []);
+
+  const submit = async () => {
     if (pw.length < 1) { setErr("Enter your password to continue."); return; }
     setBusy(true);
-    setTimeout(() => onIn({ name: "Maya Okafor", login: email, role: "Admin", via: "password" }), 550);
+    try {
+      const user = await apiFetch("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ login: email, password: pw, org: "main" }),
+      });
+      onIn({ ...user, role: user.role[0].toUpperCase() + user.role.slice(1), via: "password" });
+    } catch (error) {
+      setErr(error.message);
+    } finally {
+      setBusy(false);
+    }
   };
-  const sso = () => { setMode("sso"); setTimeout(() =>
-    onIn({ name: "Maya Okafor", login: email, role: "Admin", via: "Okta" }), 900); };
+  const sso = () => {
+    const provider = providers[0];
+    if (!provider) {
+      setErr("No SSO provider is enabled.");
+      return;
+    }
+    setMode("sso");
+    window.location.assign(`/api${provider.start_url}`);
+  };
 
   return (
     <div style={{ display: "flex", height: 780, background: C.bg, color: C.text,
@@ -252,12 +304,13 @@ function Login({ onIn }) {
             </div>
           ) : (
             <>
-              <button onClick={sso} style={{ width: "100%", background: C.panelHi,
+              <button onClick={sso} disabled={!providers.length} style={{ width: "100%", background: C.panelHi,
                 border: `1px solid ${C.line}`, color: C.text, font: `500 12.5px ${SANS}`,
-                padding: "11px 14px", borderRadius: 3, cursor: "pointer", display: "flex",
+                padding: "11px 14px", borderRadius: 3, cursor: providers.length ? "pointer" : "not-allowed",
+                opacity: providers.length ? 1 : .45, display: "flex",
                 alignItems: "center", justifyContent: "center", gap: 9 }}>
                 <span style={{ width: 7, height: 7, borderRadius: 2, background: C.ice }} />
-                Continue with Okta
+                {providers.length ? `Continue with ${providers[0].name}` : "SSO not configured"}
               </button>
               <div style={{ display: "flex", alignItems: "center", gap: 11, margin: "18px 0" }}>
                 <div style={{ flex: 1, height: 1, background: C.line }} />
@@ -265,11 +318,11 @@ function Login({ onIn }) {
                 <div style={{ flex: 1, height: 1, background: C.line }} />
               </div>
 
-              <Label style={{ marginBottom: 6 }}>Email</Label>
+              <Label style={{ marginBottom: 6 }}>Login</Label>
               <input value={email} onChange={(e) => setEmail(e.target.value)}
                 style={inputStyle} />
               <Label style={{ margin: "14px 0 6px" }}>Password</Label>
-              <input type="password" value={pw} placeholder="anything works in the demo"
+              <input type="password" value={pw} placeholder="Your SREAgent password"
                 onChange={(e) => { setPw(e.target.value); setErr(""); }}
                 onKeyDown={(e) => e.key === "Enter" && submit()} style={inputStyle} />
 
@@ -857,95 +910,693 @@ function LLMProviderPanel() {
   );
 }
 
-function Admin() {
+const Field = ({ label, children, wide }) => (
+  <label style={{ minWidth: 0, gridColumn: wide ? "1 / -1" : undefined }}>
+    <Label style={{ marginBottom: 6 }}>{label}</Label>
+    {children}
+  </label>
+);
+
+const TextInput = (props) => <input {...props} style={{ ...inputStyle, ...(props.style || {}) }} />;
+const TextArea = (props) => (
+  <textarea {...props} style={{ ...inputStyle, resize: "vertical", minHeight: 72,
+    lineHeight: 1.5, ...(props.style || {}) }} />
+);
+const SelectInput = (props) => (
+  <select {...props} style={{ ...inputStyle, appearance: "auto", ...(props.style || {}) }} />
+);
+const Check = ({ checked, onChange, children }) => (
+  <label style={{ display: "flex", gap: 7, alignItems: "center",
+    font: `400 10.5px ${MONO}`, color: C.muted, cursor: "pointer" }}>
+    <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+    {children}
+  </label>
+);
+
+function Feedback({ value }) {
+  if (!value) return null;
+  const good = /saved|healthy|delivered|created|expired|connected/i.test(value);
+  return <div style={{ padding: "8px 10px", border: `1px solid ${good ? C.mint : C.gold}44`,
+    background: `${good ? C.mint : C.gold}0D`, color: good ? C.mint : C.gold,
+    borderRadius: 3, font: `400 10.5px/1.5 ${MONO}` }}>{value}</div>;
+}
+
+const blankConnection = {
+  uid: "", kind: "prometheus", name: "", url: "", description: "",
+  enabled: true, is_default: false, timeout_s: 10, headers: "{}",
+  multi_tenant_header: "", tls_verify: true, ca_pem: "", clear_custom_ca: false,
+  auth_type: "none", username: "", secret: "", secret_headers: "{}",
+  replace_credentials: true, clear_secrets: false,
+};
+
+function connectionForm(item) {
+  if (!item) return { ...blankConnection };
+  return {
+    ...blankConnection, ...item,
+    headers: JSON.stringify(item.headers || {}, null, 2),
+    auth_type: item.auth_type || "none",
+    multi_tenant_header: item.multi_tenant_header || "",
+    replace_credentials: false,
+    clear_secrets: false,
+    ca_pem: "",
+  };
+}
+
+function ConnectionsPanel() {
+  const [items, setItems] = useState([]);
+  const [form, setForm] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [feedback, setFeedback] = useState("");
+
+  const load = async () => {
+    try { setItems(await apiFetch("/admin/connections")); }
+    catch (error) { setFeedback(error.message); }
+  };
+  useEffect(() => { load(); }, []);
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+
+  const payload = () => {
+    const value = {
+      uid: form.uid, kind: form.kind, name: form.name, url: form.url,
+      description: form.description, enabled: form.enabled, is_default: form.is_default,
+      timeout_s: Number(form.timeout_s), headers: JSON.parse(form.headers || "{}"),
+      multi_tenant_header: form.multi_tenant_header || null,
+      tls: { verify: form.tls_verify, ca_pem: form.ca_pem || null },
+      clear_custom_ca: form.clear_custom_ca,
+      clear_secrets: form.clear_secrets,
+    };
+    if (!editing || form.replace_credentials) {
+      value.auth = { kind: form.auth_type };
+      if (form.auth_type === "basic") {
+        value.auth.username = form.username;
+        value.auth.password = form.secret;
+      } else if (form.auth_type === "bearer") {
+        value.auth.bearer_token = form.secret;
+      } else if (form.auth_type === "custom_headers") {
+        value.auth.secret_headers = JSON.parse(form.secret_headers || "{}");
+      }
+    }
+    return value;
+  };
+
+  const save = async () => {
+    setBusy("save"); setFeedback("");
+    try {
+      await apiFetch(`/admin/connections${editing ? `/${editing}` : ""}`, {
+        method: editing ? "PUT" : "POST", body: JSON.stringify(payload()),
+      });
+      setFeedback(`Connection ${editing ? "saved" : "created"}.`);
+      setForm(null); setEditing(null); await load();
+    } catch (error) { setFeedback(error.message); }
+    finally { setBusy(""); }
+  };
+  const test = async (item) => {
+    setBusy(item.id); setFeedback("");
+    try {
+      const result = await apiFetch(`/admin/connections/${item.id}/test`, { method: "POST" });
+      setFeedback(`${result.ok ? "Healthy" : "Unhealthy"} · ${result.message} · ${result.latency_ms}ms`);
+      await load();
+    } catch (error) { setFeedback(error.message); }
+    finally { setBusy(""); }
+  };
+  const makeDefault = async (item) => {
+    setBusy(item.id);
+    try {
+      await apiFetch(`/admin/connections/${item.id}/default`, { method: "POST" });
+      setFeedback(`${item.name} is now the default ${item.kind} connection.`);
+      await load();
+    } catch (error) { setFeedback(error.message); }
+    finally { setBusy(""); }
+  };
+  const remove = async (item) => {
+    if (!window.confirm(`Delete ${item.name}? Stored credentials will be removed.`)) return;
+    setBusy(item.id);
+    try {
+      await apiFetch(`/admin/connections/${item.id}`, { method: "DELETE" });
+      setFeedback(`${item.name} deleted.`); await load();
+    } catch (error) { setFeedback(error.message); }
+    finally { setBusy(""); }
+  };
+
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, alignItems: "start" }}>
-      <Panel title="Datasources" ds="pg"
-        note="Credentials are encrypted with SREAGENT_SECRET_KEY and never sent to the browser.">
-        {[["prometheus", "http://prometheus:9090", "healthy", C.mint],
-          ["loki", "http://loki:3100", "healthy", C.mint],
-          ["tempo", "http://tempo:3200", "healthy", C.mint],
-          ["alertmanager", "http://alertmanager:9093", "healthy", C.mint],
-          ["clickhouse", "http://clickhouse:8123", "not configured", C.dim]].map(([n, u, s, c]) => (
-          <div key={n} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0",
-            borderBottom: `1px solid rgba(34,48,71,.5)` }}>
-            <span style={{ width: 6, height: 6, borderRadius: "50%", background: c }} />
-            <span style={{ font: `500 11.5px ${MONO}`, color: C.text, width: 96 }}>{n}</span>
-            <span style={{ font: `400 10.5px ${MONO}`, color: C.dim, flex: 1 }}>{u}</span>
-            <span style={{ font: `400 10px ${MONO}`, color: c }}>{s}</span>
-          </div>
-        ))}
-      </Panel>
-
-      <Panel title="Sign-in methods" ds="pg"
-        note="Group claims are re-applied on every sign-in, so removing someone in Okta cuts their session immediately.">
-        {[["Okta (OIDC)", "enabled · 41 users", C.mint],
-          ["Password", "enabled · 3 users", C.gold],
-          ["GitHub OAuth", "disabled", C.dim],
-          ["SAML", "disabled", C.dim],
-          ["Anonymous read-only", "disabled", C.dim]].map(([n, s, c]) => (
-          <div key={n} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0",
-            borderBottom: `1px solid rgba(34,48,71,.5)` }}>
-            <span style={{ font: `400 11.5px ${MONO}`, color: C.text }}>{n}</span>
-            <span style={{ font: `400 10.5px ${MONO}`, color: c }}>{s}</span>
-          </div>
-        ))}
-        <div style={{ marginTop: 12, padding: 10, background: "#0A1018",
-          border: `1px solid ${C.line}`, borderRadius: 3 }}>
-          <Label style={{ marginBottom: 6 }}>group mappings</Label>
-          <pre style={{ font: `400 10px/1.6 ${MONO}`, color: C.mint, margin: 0, whiteSpace: "pre-wrap" }}>
-{`sre-*   → main / admin  / team sre
-eng-*   → main / editor
-*       → main / viewer`}</pre>
+    <div style={{ display: "grid", gap: 10 }}>
+      <Panel title="Managed connections" ds="pg"
+        right={<Btn kind="primary" onClick={() => { setEditing(null); setForm(connectionForm()); }}>
+          Add connection</Btn>}
+        note="The API container performs every test and query. Credentials are encrypted and only redacted metadata returns to this page.">
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr .8fr .7fr auto",
+          gap: 8, paddingBottom: 7, borderBottom: `1px solid ${C.line}` }}>
+          {["source", "base URL", "health", "default", "actions"].map((h) => <Label key={h}>{h}</Label>)}
         </div>
+        {items.length === 0 && <div style={{ padding: "18px 0", color: C.dim,
+          font: `400 11px ${MONO}` }}>No connections yet. Add your existing telemetry stack.</div>}
+        {items.map((item) => {
+          const color = item.health_status === "healthy" ? C.mint
+            : item.health_status === "unhealthy" ? C.rose : C.dim;
+          return <div key={item.id} style={{ display: "grid",
+            gridTemplateColumns: "1fr 2fr .8fr .7fr auto", gap: 8, padding: "9px 0",
+            borderBottom: `1px solid rgba(34,48,71,.5)`, alignItems: "center" }}>
+            <div>
+              <div style={{ font: `500 11.5px ${MONO}`, color: C.text }}>{item.name}</div>
+              <div style={{ font: `400 9.5px ${MONO}`, color: C.dim, marginTop: 2 }}>
+                {item.kind} · {item.auth_type}{item.credentials_configured ? " · secret" : ""}
+              </div>
+            </div>
+            <span title={item.url} style={{ font: `400 10.5px ${MONO}`, color: C.muted,
+              overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{item.url}</span>
+            <span title={item.health_message || ""} style={{ font: `400 10px ${MONO}`, color }}>
+              ● {item.health_status}{item.last_latency_ms != null ? ` · ${item.last_latency_ms}ms` : ""}
+            </span>
+            <span style={{ font: `400 10px ${MONO}`, color: item.is_default ? C.ice : C.dim }}>
+              {item.is_default ? "default" : "—"}</span>
+            <div style={{ display: "flex", gap: 5, justifyContent: "flex-end" }}>
+              {item.kind === "grafana" && <Btn onClick={() =>
+                window.open(item.url, "_blank", "noopener,noreferrer")}>Open</Btn>}
+              <Btn disabled={busy === item.id} onClick={() => test(item)}>Test</Btn>
+              {!item.is_default && <Btn disabled={!item.enabled || busy === item.id}
+                onClick={() => makeDefault(item)}>Default</Btn>}
+              <Btn onClick={() => { setEditing(item.id); setForm(connectionForm(item)); }}>Edit</Btn>
+              <Btn disabled={busy === item.id} onClick={() => remove(item)}
+                style={{ color: C.rose }}>Delete</Btn>
+            </div>
+          </div>;
+        })}
       </Panel>
+      <Feedback value={feedback} />
 
-      <LLMProviderPanel />
-
-      <Panel title="Teams and permissions" ds="pg" style={{ gridColumn: "span 2" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 2fr .8fr", gap: 8,
-          paddingBottom: 7, borderBottom: `1px solid ${C.line}` }}>
-          {["team", "members", "grants", "on-call"].map((h) => <Label key={h}>{h}</Label>)}
+      {form && <Panel title={editing ? "Edit connection" : "New connection"}
+        right={<Btn onClick={() => { setForm(null); setEditing(null); }}>Cancel</Btn>}>
+        <div style={{ display: "grid", gridTemplateColumns: ".8fr 1fr 1.2fr 2fr", gap: 10 }}>
+          <Field label="type"><SelectInput value={form.kind} onChange={(e) => set("kind", e.target.value)}>
+            {["prometheus","loki","tempo","alertmanager","clickhouse","grafana"].map((kind) =>
+              <option key={kind}>{kind}</option>)}</SelectInput></Field>
+          <Field label="uid"><TextInput value={form.uid} placeholder="prod-prometheus"
+            onChange={(e) => set("uid", e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ""))} /></Field>
+          <Field label="display name"><TextInput value={form.name}
+            onChange={(e) => set("name", e.target.value)} /></Field>
+          <Field label="base URL"><TextInput value={form.url} placeholder="http://10.1.16.12:9090"
+            onChange={(e) => set("url", e.target.value)} /></Field>
         </div>
-        {[["sre", 6, "folders:* write · alerts:* silence · admin:datasources admin", "yes"],
-          ["payments", 11, "folders:watch write · alerts:* ack", "yes"],
-          ["risk", 4, "folders:watch read · alerts:* ack", "yes"],
-          ["growth", 9, "folders:watch read", "no"]].map(([t, m, g, o]) => (
-          <div key={t} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 2fr .8fr", gap: 8,
-            padding: "8px 0", borderBottom: `1px solid rgba(34,48,71,.5)` }}>
-            <span style={{ font: `500 11.5px ${MONO}`, color: C.text }}>{t}</span>
-            <span style={{ font: `400 11px ${MONO}`, color: C.muted }}>{m}</span>
-            <span style={{ font: `400 10px ${MONO}`, color: C.dim }}>{g}</span>
-            <span style={{ font: `400 10.5px ${MONO}`, color: o === "yes" ? C.mint : C.dim }}>{o}</span>
-          </div>
-        ))}
-      </Panel>
-
-      <Panel title="Audit log" ds="pg" style={{ gridColumn: "span 2" }}
-        note="Append-only. The API role has INSERT and SELECT, no UPDATE, no DELETE.">
-        {[["09:41:02", "m.okafor", "auth.login.sso", "allow", "provider=Okta"],
-          ["09:41:19", "m.okafor", "alert.ack", "allow", "checkout/availability"],
-          ["09:38:44", "ci-deploy-bot", "query.run", "allow", "token hd_sa_7f2… prometheus"],
-          ["09:31:07", "t.nguyen", "admin.users.read", "deny", "missing admin:users#admin"],
-          ["09:12:55", "a.reyes", "alert.silence", "allow", "media-resize, 3h"]].map((r) => (
-          <div key={r[0]} style={{ display: "grid",
-            gridTemplateColumns: ".7fr 1fr 1.2fr .6fr 2fr", gap: 8, padding: "6px 0",
-            borderBottom: `1px solid rgba(34,48,71,.5)`, font: `400 10.5px ${MONO}` }}>
-            <span style={{ color: C.dim }}>{r[0]}</span>
-            <span style={{ color: C.text }}>{r[1]}</span>
-            <span style={{ color: C.muted }}>{r[2]}</span>
-            <span style={{ color: r[3] === "deny" ? C.rose : C.mint }}>{r[3]}</span>
-            <span style={{ color: C.dim }}>{r[4]}</span>
-          </div>
-        ))}
-      </Panel>
+        <div style={{ display: "grid", gridTemplateColumns: "1.5fr .7fr .8fr 1fr", gap: 10, marginTop: 10 }}>
+          <Field label="description"><TextInput value={form.description}
+            onChange={(e) => set("description", e.target.value)} /></Field>
+          <Field label="timeout seconds"><TextInput type="number" min="1" max="60" value={form.timeout_s}
+            onChange={(e) => set("timeout_s", e.target.value)} /></Field>
+          <Field label="authentication"><SelectInput value={form.auth_type}
+            disabled={editing && !form.replace_credentials}
+            onChange={(e) => set("auth_type", e.target.value)}>
+            {["none","basic","bearer","custom_headers"].map((kind) => <option key={kind}>{kind}</option>)}
+          </SelectInput></Field>
+          <Field label="tenant header value"><TextInput value={form.multi_tenant_header}
+            placeholder="optional X-Scope-OrgID"
+            onChange={(e) => set("multi_tenant_header", e.target.value)} /></Field>
+        </div>
+        {editing && <div style={{ display: "flex", gap: 18, marginTop: 10 }}>
+          <Check checked={form.replace_credentials} onChange={(v) => {
+            setForm((current) => ({ ...current, replace_credentials: v,
+              clear_secrets: v ? false : current.clear_secrets }));
+          }}>
+            replace stored credentials</Check>
+          <Check checked={form.clear_secrets} onChange={(v) => {
+            setForm((current) => ({ ...current, clear_secrets: v,
+              replace_credentials: v ? false : current.replace_credentials }));
+          }}>
+            clear stored credentials</Check>
+        </div>}
+        {(!editing || form.replace_credentials) && form.auth_type !== "none" &&
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 10, marginTop: 10 }}>
+            {form.auth_type === "basic" && <Field label="username"><TextInput value={form.username}
+              onChange={(e) => set("username", e.target.value)} /></Field>}
+            {["basic","bearer"].includes(form.auth_type) && <Field label={form.auth_type === "basic" ? "password" : "bearer token"}>
+              <TextInput type="password" autoComplete="new-password" value={form.secret}
+                onChange={(e) => set("secret", e.target.value)} /></Field>}
+            {form.auth_type === "custom_headers" && <Field label="secret headers JSON" wide>
+              <TextArea value={form.secret_headers}
+                onChange={(e) => set("secret_headers", e.target.value)} /></Field>}
+          </div>}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 10 }}>
+          <Field label="public headers JSON"><TextArea value={form.headers}
+            onChange={(e) => set("headers", e.target.value)} /></Field>
+          <Field label="custom CA PEM (optional)"><TextArea value={form.ca_pem}
+            placeholder={editing && form.custom_ca_configured ? "A custom CA is stored; leave blank to preserve it." : ""}
+            onChange={(e) => set("ca_pem", e.target.value)} /></Field>
+        </div>
+        <div style={{ display: "flex", gap: 18, alignItems: "center", marginTop: 11 }}>
+          <Check checked={form.enabled} onChange={(v) => set("enabled", v)}>enabled</Check>
+          <Check checked={form.is_default} onChange={(v) => set("is_default", v)}>default for this type</Check>
+          <Check checked={form.tls_verify} onChange={(v) => set("tls_verify", v)}>verify TLS</Check>
+          {editing && form.custom_ca_configured && <Check checked={form.clear_custom_ca}
+            onChange={(v) => set("clear_custom_ca", v)}>remove custom CA</Check>}
+          <Btn kind="primary" disabled={busy === "save"} onClick={save} style={{ marginLeft: "auto" }}>
+            {busy === "save" ? "Saving…" : "Save connection"}</Btn>
+        </div>
+      </Panel>}
     </div>
   );
 }
 
+const blankChannel = {
+  uid: "", name: "", url: "", method: "POST", enabled: true,
+  content_type: "application/json", headers: "{}", body_template:
+    '{"status": {{ status | json }}, "receiver": {{ receiver | json }}, "labels": {{ commonLabels | json }}, "annotations": {{ commonAnnotations | json }}, "alerts": {{ alerts | json }}}',
+  timeout_s: 10, max_retries: 2, retry_backoff_s: 1, success_codes: "200,201,202,204",
+  tls_verify: true, ca_pem: "", auth_type: "none", username: "", secret: "",
+  secret_headers: "{}", hmac_secret: "", replace_credentials: true, clear_secrets: false,
+  clear_custom_ca: false,
+};
+
+function channelForm(item) {
+  if (!item) return { ...blankChannel };
+  return {
+    ...blankChannel, ...item, headers: JSON.stringify(item.headers || {}, null, 2),
+    success_codes: (item.success_codes || []).join(","), replace_credentials: false,
+    url: "", ca_pem: "", hmac_secret: "",
+  };
+}
+
+function AlertManagementPanel({ user }) {
+  const [channels, setChannels] = useState([]);
+  const [routes, setRoutes] = useState([]);
+  const [deliveries, setDeliveries] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+  const [silences, setSilences] = useState([]);
+  const [alertConfig, setAlertConfig] = useState({
+    webhook_enabled: false,
+    webhook_org: user.org?.slug || "main",
+    webhook_path: `/v1/integrations/alertmanager/${user.org?.slug || "main"}`,
+  });
+  const [channel, setChannel] = useState(null);
+  const [channelId, setChannelId] = useState(null);
+  const [route, setRoute] = useState(null);
+  const [routeId, setRouteId] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [feedback, setFeedback] = useState("");
+
+  const loadControl = async () => {
+    try {
+      const [c, r, d, config] = await Promise.all([
+        apiFetch("/admin/alert-channels"), apiFetch("/admin/alert-routes"),
+        apiFetch("/admin/alert-deliveries?limit=50"),
+        apiFetch("/admin/alerting-settings"),
+      ]);
+      setChannels(c); setRoutes(r); setDeliveries(d); setAlertConfig(config);
+    } catch (error) { setFeedback(error.message); }
+  };
+  const loadAlertmanager = async () => {
+    try {
+      const [a, s] = await Promise.all([apiFetch("/alerting/alerts"), apiFetch("/alerting/silences")]);
+      setAlerts(a || []); setSilences((s || []).filter((item) => item.status?.state !== "expired"));
+    } catch (error) { setFeedback(error.message); }
+  };
+  useEffect(() => { loadControl(); loadAlertmanager(); }, []);
+  const cset = (key, value) => setChannel((current) => ({ ...current, [key]: value }));
+  const rset = (key, value) => setRoute((current) => ({ ...current, [key]: value }));
+
+  const channelPayload = () => {
+    const value = {
+      uid: channel.uid, name: channel.name, url: channel.url || null, method: channel.method,
+      enabled: channel.enabled, content_type: channel.content_type,
+      headers: JSON.parse(channel.headers || "{}"), body_template: channel.body_template,
+      timeout_s: Number(channel.timeout_s), max_retries: Number(channel.max_retries),
+      retry_backoff_s: Number(channel.retry_backoff_s),
+      success_codes: channel.success_codes.split(",").map((v) => Number(v.trim())).filter(Boolean),
+      tls: { verify: channel.tls_verify, ca_pem: channel.ca_pem || null },
+      clear_secrets: channel.clear_secrets, clear_custom_ca: channel.clear_custom_ca,
+    };
+    if (channel.hmac_secret) value.hmac_secret = channel.hmac_secret;
+    if (!channelId || channel.replace_credentials) {
+      value.auth = { kind: channel.auth_type };
+      if (channel.auth_type === "basic") {
+        value.auth.username = channel.username; value.auth.password = channel.secret;
+      } else if (channel.auth_type === "bearer") value.auth.bearer_token = channel.secret;
+      else if (channel.auth_type === "custom_headers") {
+        value.auth.secret_headers = JSON.parse(channel.secret_headers || "{}");
+      }
+    }
+    return value;
+  };
+  const saveChannel = async () => {
+    setBusy("channel-save"); setFeedback("");
+    try {
+      await apiFetch(`/admin/alert-channels${channelId ? `/${channelId}` : ""}`, {
+        method: channelId ? "PUT" : "POST", body: JSON.stringify(channelPayload()),
+      });
+      setFeedback(`Notification channel ${channelId ? "saved" : "created"}.`);
+      setChannel(null); setChannelId(null); await loadControl();
+    } catch (error) { setFeedback(error.message); }
+    finally { setBusy(""); }
+  };
+  const testChannel = async (item) => {
+    setBusy(item.id); setFeedback("");
+    try {
+      const result = await apiFetch(`/admin/alert-channels/${item.id}/test`, { method: "POST" });
+      setFeedback(`${result.ok ? "Delivered" : result.status} · ${result.message} · ${result.latency_ms}ms`);
+      await loadControl();
+    } catch (error) { setFeedback(error.message); }
+    finally { setBusy(""); }
+  };
+  const removeChannel = async (item) => {
+    if (!window.confirm(`Delete notification channel ${item.name}?`)) return;
+    try {
+      await apiFetch(`/admin/alert-channels/${item.id}`, { method: "DELETE" });
+      setFeedback(`${item.name} deleted.`); await loadControl();
+    } catch (error) { setFeedback(error.message); }
+  };
+  const saveRoute = async () => {
+    setBusy("route-save"); setFeedback("");
+    try {
+      const value = {
+        name: route.name, enabled: route.enabled, priority: Number(route.priority),
+        matchers: JSON.parse(route.matchers || "[]"), channel_ids: route.channel_ids,
+        continue: route.continue,
+      };
+      await apiFetch(`/admin/alert-routes${routeId ? `/${routeId}` : ""}`, {
+        method: routeId ? "PUT" : "POST", body: JSON.stringify(value),
+      });
+      setFeedback(`Alert route ${routeId ? "saved" : "created"}.`);
+      setRoute(null); setRouteId(null); await loadControl();
+    } catch (error) { setFeedback(error.message); }
+    finally { setBusy(""); }
+  };
+  const removeRoute = async (item) => {
+    if (!window.confirm(`Delete route ${item.name}?`)) return;
+    try {
+      await apiFetch(`/admin/alert-routes/${item.id}`, { method: "DELETE" });
+      setFeedback(`${item.name} deleted.`); await loadControl();
+    } catch (error) { setFeedback(error.message); }
+  };
+  const silenceAlert = async (item) => {
+    const labels = item.labels || {};
+    const names = ["alertname", "service", "instance"].filter((name) => labels[name]);
+    if (!names.length) { setFeedback("This alert has no safe identifying labels."); return; }
+    if (!window.confirm(`Silence ${names.map((n) => `${n}=${labels[n]}`).join(", ")} for one hour?`)) return;
+    const starts = new Date(), ends = new Date(starts.getTime() + 60 * 60 * 1000);
+    try {
+      await apiFetch("/alerting/silences", { method: "POST", body: JSON.stringify({
+        matchers: names.map((name) => ({ name, value: labels[name], isRegex: false, isEqual: true })),
+        startsAt: starts.toISOString(), endsAt: ends.toISOString(),
+        createdBy: user.login, comment: "Created from SREAgent alert management",
+      }) });
+      setFeedback("One-hour silence created."); await loadAlertmanager();
+    } catch (error) { setFeedback(error.message); }
+  };
+  const expireSilence = async (item) => {
+    try {
+      await apiFetch(`/alerting/silences/${item.id}`, { method: "DELETE" });
+      setFeedback("Silence expired."); await loadAlertmanager();
+    } catch (error) { setFeedback(error.message); }
+  };
+
+  return <div style={{ display: "grid", gap: 10 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "1.45fr 1fr", gap: 10 }}>
+      <Panel title="Live Alertmanager alerts" ds="am"
+        right={<Btn onClick={loadAlertmanager}>Refresh</Btn>}
+        note="Alert state and silences are read from the default managed Alertmanager connection.">
+        {alerts.length === 0 && <div style={{ color: C.dim, font: `400 11px ${MONO}` }}>
+          No firing alerts, or Alertmanager is not connected.</div>}
+        {alerts.slice(0, 12).map((item, index) => {
+          const labels = item.labels || {};
+          return <div key={item.fingerprint || index} style={{ display: "flex", gap: 10,
+            padding: "9px 0", borderBottom: `1px solid rgba(34,48,71,.5)`, alignItems: "center" }}>
+            <Sev s={labels.severity === "page" || labels.severity === "critical" ? "page" : "ticket"} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ font: `500 11.5px ${MONO}`, color: C.text }}>
+                {labels.alertname || "unnamed alert"} · {labels.service || labels.instance || "unknown target"}</div>
+              <div style={{ font: `400 10.5px ${SANS}`, color: C.muted, marginTop: 3 }}>
+                {item.annotations?.summary || item.annotations?.description || "No summary"}</div>
+            </div>
+            <Btn onClick={() => silenceAlert(item)}>Silence 1h</Btn>
+          </div>;
+        })}
+      </Panel>
+      <Panel title="Active silences" ds="am">
+        {silences.length === 0 && <div style={{ color: C.dim, font: `400 11px ${MONO}` }}>No active silences.</div>}
+        {silences.slice(0, 10).map((item) => <div key={item.id} style={{ padding: "8px 0",
+          borderBottom: `1px solid rgba(34,48,71,.5)` }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <span style={{ flex: 1, font: `400 10px ${MONO}`, color: C.text }}>
+              {(item.matchers || []).map((m) => `${m.name}${m.isRegex ? "=~" : "="}"${m.value}"`).join(", ")}</span>
+            <Btn onClick={() => expireSilence(item)}>Expire</Btn>
+          </div>
+          <div style={{ font: `400 9.5px ${MONO}`, color: C.dim, marginTop: 3 }}>
+            {item.createdBy} · {item.comment} · until {item.endsAt ? new Date(item.endsAt).toLocaleString() : "unknown"}</div>
+        </div>)}
+      </Panel>
+    </div>
+    <Feedback value={feedback} />
+
+    <Panel title="HTTP notification channels" ds="pg"
+      right={<Btn kind="primary" onClick={() => { setChannelId(null); setChannel(channelForm()); }}>Add channel</Btn>}
+      note="A channel is a bounded HTTP request—not a shell command. Redirects are blocked, retries are bounded, and each delivery has an idempotency key.">
+      {channels.length === 0 && <div style={{ color: C.dim, font: `400 11px ${MONO}` }}>
+        No custom notification channels.</div>}
+      {channels.map((item) => {
+        const color = item.health_status === "healthy" ? C.mint
+          : item.health_status === "unhealthy" ? C.rose : C.dim;
+        return <div key={item.id} style={{ display: "grid",
+          gridTemplateColumns: "1fr 2fr .8fr auto", gap: 8, padding: "9px 0",
+          borderBottom: `1px solid rgba(34,48,71,.5)`, alignItems: "center" }}>
+          <div><div style={{ font: `500 11.5px ${MONO}` }}>{item.name}</div>
+            <div style={{ font: `400 9.5px ${MONO}`, color: C.dim }}>{item.method} · {item.auth_type}
+              {item.signing_configured ? " · HMAC" : ""}</div></div>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+            font: `400 10.5px ${MONO}`, color: C.muted }}>{item.url}</span>
+          <span style={{ font: `400 10px ${MONO}`, color }}>● {item.health_status}</span>
+          <div style={{ display: "flex", gap: 5 }}>
+            <Btn disabled={busy === item.id} onClick={() => testChannel(item)}>Send test</Btn>
+            <Btn onClick={() => { setChannelId(item.id); setChannel(channelForm(item)); }}>Edit</Btn>
+            <Btn onClick={() => removeChannel(item)} style={{ color: C.rose }}>Delete</Btn>
+          </div>
+        </div>;
+      })}
+    </Panel>
+
+    {channel && <Panel title={channelId ? "Edit HTTP channel" : "New HTTP channel"}
+      right={<Btn onClick={() => { setChannel(null); setChannelId(null); }}>Cancel</Btn>}>
+      <div style={{ display: "grid", gridTemplateColumns: ".8fr 1.2fr .7fr 2fr", gap: 10 }}>
+        <Field label="uid"><TextInput value={channel.uid}
+          onChange={(e) => cset("uid", e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ""))} /></Field>
+        <Field label="name"><TextInput value={channel.name} onChange={(e) => cset("name", e.target.value)} /></Field>
+        <Field label="method"><SelectInput value={channel.method} onChange={(e) => cset("method", e.target.value)}>
+          {["POST","PUT","PATCH"].map((v) => <option key={v}>{v}</option>)}</SelectInput></Field>
+        <Field label="destination URL"><TextInput value={channel.url}
+          placeholder={channelId
+            ? `${channels.find((item) => item.id === channelId)?.url || "Encrypted destination"}; blank preserves it`
+            : "https://hooks.example.net/alerts"}
+          onChange={(e) => cset("url", e.target.value)} /></Field>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr .6fr .6fr .6fr 1fr", gap: 10, marginTop: 10 }}>
+        <Field label="content type"><TextInput value={channel.content_type}
+          onChange={(e) => cset("content_type", e.target.value)} /></Field>
+        <Field label="timeout"><TextInput type="number" value={channel.timeout_s}
+          onChange={(e) => cset("timeout_s", e.target.value)} /></Field>
+        <Field label="retries"><TextInput type="number" value={channel.max_retries}
+          onChange={(e) => cset("max_retries", e.target.value)} /></Field>
+        <Field label="backoff"><TextInput type="number" value={channel.retry_backoff_s}
+          onChange={(e) => cset("retry_backoff_s", e.target.value)} /></Field>
+        <Field label="success status codes"><TextInput value={channel.success_codes}
+          onChange={(e) => cset("success_codes", e.target.value)} /></Field>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 10, marginTop: 10 }}>
+        <Field label="authentication"><SelectInput value={channel.auth_type}
+          disabled={channelId && !channel.replace_credentials}
+          onChange={(e) => cset("auth_type", e.target.value)}>
+          {["none","basic","bearer","custom_headers"].map((v) => <option key={v}>{v}</option>)}
+        </SelectInput></Field>
+        <Field label="HMAC signing secret (optional)"><TextInput type="password"
+          placeholder={channelId && channel.signing_configured ? "Configured; leave blank to preserve" : ""}
+          value={channel.hmac_secret} onChange={(e) => cset("hmac_secret", e.target.value)} /></Field>
+      </div>
+      {channelId && <div style={{ display: "flex", gap: 18, marginTop: 10 }}>
+        <Check checked={channel.replace_credentials} onChange={(v) => {
+          setChannel((current) => ({ ...current, replace_credentials: v,
+            clear_secrets: v ? false : current.clear_secrets }));
+        }}>
+          replace stored credentials</Check>
+        <Check checked={channel.clear_secrets} onChange={(v) => {
+          setChannel((current) => ({ ...current, clear_secrets: v,
+            replace_credentials: v ? false : current.replace_credentials,
+            hmac_secret: v ? "" : current.hmac_secret }));
+        }}>
+          clear authentication and signing secrets</Check>
+      </div>}
+      {(!channelId || channel.replace_credentials) && channel.auth_type !== "none" &&
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 10, marginTop: 10 }}>
+          {channel.auth_type === "basic" && <Field label="username"><TextInput value={channel.username}
+            onChange={(e) => cset("username", e.target.value)} /></Field>}
+          {["basic","bearer"].includes(channel.auth_type) && <Field label={channel.auth_type === "basic" ? "password" : "bearer token"}>
+            <TextInput type="password" value={channel.secret}
+              onChange={(e) => cset("secret", e.target.value)} /></Field>}
+          {channel.auth_type === "custom_headers" && <Field label="secret headers JSON" wide>
+            <TextArea value={channel.secret_headers}
+              onChange={(e) => cset("secret_headers", e.target.value)} /></Field>}
+        </div>}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr 1fr", gap: 10, marginTop: 10 }}>
+        <Field label="public headers JSON"><TextArea value={channel.headers}
+          onChange={(e) => cset("headers", e.target.value)} /></Field>
+        <Field label="body template"><TextArea value={channel.body_template} style={{ minHeight: 104 }}
+          onChange={(e) => cset("body_template", e.target.value)} /></Field>
+        <Field label="custom CA PEM"><TextArea value={channel.ca_pem}
+          placeholder={channelId && channel.custom_ca_configured ? "Stored; blank preserves it" : ""}
+          onChange={(e) => cset("ca_pem", e.target.value)} /></Field>
+      </div>
+      <div style={{ marginTop: 10, padding: 10, background: "#0A1018",
+        border: `1px solid ${C.line}`, borderRadius: 3 }}>
+        <Label style={{ marginBottom: 6 }}>redacted curl preview</Label>
+        <code style={{ font: `400 10px/1.5 ${MONO}`, color: C.mint, overflowWrap: "anywhere" }}>
+          {`curl --fail-with-body --request ${channel.method} --header 'Content-Type: ${channel.content_type}' --header 'Authorization: <redacted>' --data '<rendered alert payload>' '${channel.url || "<encrypted destination>"}'`}
+        </code>
+      </div>
+      <div style={{ display: "flex", gap: 18, marginTop: 11, alignItems: "center" }}>
+        <Check checked={channel.enabled} onChange={(v) => cset("enabled", v)}>enabled</Check>
+        <Check checked={channel.tls_verify} onChange={(v) => cset("tls_verify", v)}>verify TLS</Check>
+        {channelId && channel.custom_ca_configured && <Check checked={channel.clear_custom_ca}
+          onChange={(v) => cset("clear_custom_ca", v)}>remove custom CA</Check>}
+        <Btn kind="primary" disabled={busy === "channel-save"} onClick={saveChannel}
+          style={{ marginLeft: "auto" }}>Save channel</Btn>
+      </div>
+    </Panel>}
+
+    <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 10 }}>
+      <Panel title="Alert routes" ds="pg"
+        right={<Btn kind="primary" disabled={!channels.length} onClick={() => {
+          setRouteId(null); setRoute({ name: "", enabled: true, priority: 100,
+            matchers: '[{"name":"severity","value":"page","is_regex":false,"is_equal":true}]',
+            channel_ids: channels.length ? [channels[0].id] : [], continue: false });
+        }}>Add route</Btn>}>
+        {routes.length === 0 && <div style={{ color: C.dim, font: `400 11px ${MONO}` }}>
+          No routes. Inbound alerts will be recorded but not delivered.</div>}
+        {routes.map((item) => <div key={item.id} style={{ display: "grid",
+          gridTemplateColumns: ".5fr 1.2fr 1.8fr auto", gap: 8, padding: "8px 0",
+          borderBottom: `1px solid rgba(34,48,71,.5)`, alignItems: "center" }}>
+          <span style={{ font: `400 10px ${MONO}`, color: C.dim }}>P{item.priority}</span>
+          <span style={{ font: `500 11px ${MONO}` }}>{item.name}</span>
+          <span style={{ font: `400 9.5px ${MONO}`, color: C.muted }}>
+            {item.matchers.length ? item.matchers.map((m) => `${m.name}${m.is_regex ? "=~" : "="}${m.value}`).join(" · ") : "match all"}
+            {" → "}{item.channel_ids.length} channel{item.channel_ids.length === 1 ? "" : "s"}</span>
+          <div style={{ display: "flex", gap: 5 }}>
+            <Btn onClick={() => { setRouteId(item.id); setRoute({ ...item,
+              matchers: JSON.stringify(item.matchers, null, 2) }); }}>Edit</Btn>
+            <Btn onClick={() => removeRoute(item)} style={{ color: C.rose }}>Delete</Btn>
+          </div>
+        </div>)}
+      </Panel>
+      <Panel title="Inbound Alertmanager webhook" ds="am"
+        note="Configure Alertmanager to send an additional webhook here. Native paging routes stay independent, so alerting survives a SREAgent outage.">
+        <Label style={{ marginBottom: 6 }}>URL</Label>
+        <code style={{ display: "block", padding: 9, background: "#0A1018",
+          border: `1px solid ${C.line}`, color: C.ice, font: `400 10px ${MONO}`,
+          overflowWrap: "anywhere" }}>
+          {`${window.location.origin}/api${alertConfig.webhook_path}`}
+        </code>
+        <div style={{ font: `400 10.5px/1.6 ${SANS}`, color: C.muted, marginTop: 10 }}>
+          Use a bearer token mounted through <code style={{ color: C.text }}>SREAGENT_ALERT_WEBHOOK_TOKEN_FILE</code>.
+          The token is never shown in this console. Status:{" "}
+          <span style={{ color: alertConfig.webhook_enabled ? C.mint : C.gold }}>
+            {alertConfig.webhook_enabled ? "configured" : "token not configured"}
+          </span>.
+        </div>
+      </Panel>
+    </div>
+
+    {route && <Panel title={routeId ? "Edit alert route" : "New alert route"}
+      right={<Btn onClick={() => { setRoute(null); setRouteId(null); }}>Cancel</Btn>}>
+      <div style={{ display: "grid", gridTemplateColumns: "1.5fr .6fr 2fr", gap: 10 }}>
+        <Field label="name"><TextInput value={route.name} onChange={(e) => rset("name", e.target.value)} /></Field>
+        <Field label="priority"><TextInput type="number" value={route.priority}
+          onChange={(e) => rset("priority", e.target.value)} /></Field>
+        <Field label="matchers JSON"><TextArea value={route.matchers}
+          onChange={(e) => rset("matchers", e.target.value)} /></Field>
+      </div>
+      <Label style={{ margin: "11px 0 7px" }}>deliver to</Label>
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+        {channels.map((item) => <Check key={item.id} checked={route.channel_ids.includes(item.id)}
+          onChange={(checked) => rset("channel_ids", checked
+            ? [...route.channel_ids, item.id] : route.channel_ids.filter((id) => id !== item.id))}>
+          {item.name}</Check>)}
+      </div>
+      <div style={{ display: "flex", gap: 18, marginTop: 12, alignItems: "center" }}>
+        <Check checked={route.enabled} onChange={(v) => rset("enabled", v)}>enabled</Check>
+        <Check checked={route.continue} onChange={(v) => rset("continue", v)}>
+          continue evaluating lower-priority routes</Check>
+        <Btn kind="primary" disabled={!route.channel_ids.length || busy === "route-save"}
+          onClick={saveRoute} style={{ marginLeft: "auto" }}>Save route</Btn>
+      </div>
+    </Panel>}
+
+    <Panel title="Delivery history" ds="pg"
+      note="Every attempt records status, latency and retry outcome. Secrets and request headers are never written to history.">
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr .8fr .6fr .8fr 1.5fr",
+        gap: 8, paddingBottom: 7, borderBottom: `1px solid ${C.line}` }}>
+        {["time","channel","status","try","latency","alert"].map((h) => <Label key={h}>{h}</Label>)}
+      </div>
+      {deliveries.slice(0, 20).map((item) => <div key={item.id} style={{ display: "grid",
+        gridTemplateColumns: "1fr 1fr .8fr .6fr .8fr 1.5fr", gap: 8, padding: "7px 0",
+        borderBottom: `1px solid rgba(34,48,71,.5)`, font: `400 10px ${MONO}` }}>
+        <span style={{ color: C.dim }}>{new Date(item.created_at).toLocaleString()}</span>
+        <span style={{ color: C.text }}>{item.channel}</span>
+        <span style={{ color: item.status === "delivered" ? C.mint : item.status === "failed" ? C.rose : C.gold }}>
+          {item.status}</span>
+        <span style={{ color: C.muted }}>{item.attempt}</span>
+        <span style={{ color: C.muted }}>{item.latency_ms != null ? `${item.latency_ms}ms` : "—"}</span>
+        <span title={item.error || ""} style={{ color: C.dim, overflow: "hidden",
+          textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {item.labels?.alertname || item.labels?.service || item.error || "alert group"}</span>
+      </div>)}
+    </Panel>
+  </div>;
+}
+
+function AccessPanel({ user }) {
+  return <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+    <Panel title="Current principal" ds="pg">
+      {[["login", user.login], ["organisation", user.org?.slug || "main"],
+        ["role", user.role], ["teams", (user.teams || []).join(", ") || "none"]].map(([key, value]) =>
+        <div key={key} style={{ display: "flex", justifyContent: "space-between", padding: "8px 0",
+          borderBottom: `1px solid rgba(34,48,71,.5)` }}>
+          <span style={{ font: `400 10.5px ${MONO}`, color: C.dim }}>{key}</span>
+          <span style={{ font: `500 11px ${MONO}`, color: C.text }}>{value}</span>
+        </div>)}
+    </Panel>
+    <Panel title="Permission boundaries" ds="pg"
+      note="The server re-checks these permissions on every request; hiding a button is only a usability aid.">
+      <pre style={{ font: `400 10px/1.8 ${MONO}`, color: C.mint, margin: 0 }}>{`viewer  → dashboards read · alerts read
+editor  → acknowledge · silence · incidents write
+admin   → connections · alert routes · identities
+owner   → admin rights plus organisation ownership`}</pre>
+    </Panel>
+  </div>;
+}
+
+function Admin({ user }) {
+  const [section, setSection] = useState("connections");
+  const tabs = [
+    ["connections", "Connections"],
+    ["alerting", "Alert management"],
+    ["model", "LLM provider"],
+    ["access", "Access"],
+  ];
+  return <div style={{ display: "grid", gap: 10 }}>
+    <div style={{ display: "flex", gap: 5, padding: 4, background: C.panel,
+      border: `1px solid ${C.line}`, borderRadius: 4, width: "fit-content" }}>
+      {tabs.map(([id, label]) => <button key={id} onClick={() => setSection(id)}
+        style={{ background: section === id ? C.panelHi : "transparent",
+          border: `1px solid ${section === id ? C.line : "transparent"}`,
+          color: section === id ? C.text : C.muted, borderRadius: 3, padding: "7px 12px",
+          font: `500 10.5px ${MONO}`, cursor: "pointer" }}>{label}</button>)}
+    </div>
+    {section === "connections" && <ConnectionsPanel />}
+    {section === "alerting" && <AlertManagementPanel user={user} />}
+    {section === "model" && <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
+      <LLMProviderPanel /></div>}
+    {section === "access" && <AccessPanel user={user} />}
+  </div>;
+}
+
 /* --- shell ---------------------------------------------------------------- */
 export default function SREAgentConsole() {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(undefined);
   const [role, setRole] = useState("Admin");
   const [view, setView] = useState("command");
   const [svc, setSvc] = useState("checkout");
@@ -953,7 +1604,14 @@ export default function SREAgentConsole() {
 
   const can = (needed) => ROLE_RANK[role] >= ROLE_RANK[needed];
 
-  useEffect(() => { if (view === "admin" && role !== "Admin") setView("command"); }, [role, view]);
+  useEffect(() => {
+    apiFetch("/auth/me").then((current) => {
+      const resolvedRole = current.role[0].toUpperCase() + current.role.slice(1);
+      setUser({ ...current, role: resolvedRole, via: "session" });
+      setRole(resolvedRole);
+    }).catch(() => setUser(null));
+  }, []);
+  useEffect(() => { if (view === "admin" && !can("Admin")) setView("command"); }, [role, view]);
 
   const css = (
     <style>{`
@@ -970,6 +1628,9 @@ export default function SREAgentConsole() {
     `}</style>
   );
 
+  if (user === undefined) return <div style={{ height: 780, display: "grid", placeItems: "center",
+    background: C.bg, color: C.dim, border: `1px solid ${C.line}`, borderRadius: 5,
+    font: `400 11px ${MONO}` }}>checking session…</div>;
   if (!user) return <>{css}<Login onIn={(u) => { setUser(u); setRole(u.role); }} /></>;
 
   const NAV = [
@@ -994,7 +1655,7 @@ export default function SREAgentConsole() {
         </span>
         <span style={{ font: `400 10.5px ${MONO}`, color: C.dim,
           border: `1px solid ${C.line}`, padding: "3px 8px", borderRadius: 2 }}>
-          acme · main
+          {user.org?.slug || "main"}
         </span>
         <div style={{ display: "flex", gap: 2, marginLeft: 8 }}>
           {NAV.map((n) => (
@@ -1037,12 +1698,14 @@ export default function SREAgentConsole() {
               boxShadow: "0 12px 32px rgba(0,0,0,.5)", animation: "sreIn .15s ease both" }}>
               <div style={{ font: `400 11px ${MONO}`, color: C.text }}>{user.login}</div>
               <div style={{ font: `400 10px ${MONO}`, color: C.dim, marginTop: 4 }}>
-                signed in via {user.via} · teams: sre, payments
+                signed in via {user.via} · teams: {(user.teams || []).join(", ") || "none"}
               </div>
               <div style={{ height: 1, background: C.line, margin: "11px 0" }} />
               <Label style={{ marginBottom: 7 }}>view as role</Label>
               <div style={{ display: "flex", gap: 5 }}>
-                {["Viewer", "Editor", "Admin"].map((r) => (
+                {["Viewer", "Editor", "Admin", "Owner"]
+                  .filter((r) => ROLE_RANK[r] <= ROLE_RANK[user.role])
+                  .map((r) => (
                   <button key={r} onClick={() => setRole(r)}
                     style={{ flex: 1, background: role === r ? C.ice : "transparent",
                       border: `1px solid ${role === r ? C.ice : C.line}`,
@@ -1051,10 +1714,13 @@ export default function SREAgentConsole() {
                 ))}
               </div>
               <div style={{ font: `400 10px/1.55 ${SANS}`, color: C.dim, marginTop: 9 }}>
-                Really gates the UI — Viewer loses ack, silence and admin.
+                Preview a lower role. The API still enforces your real server-side permissions.
               </div>
               <div style={{ height: 1, background: C.line, margin: "11px 0" }} />
-              <button onClick={() => { setUser(null); setMenu(false); }}
+              <button onClick={async () => {
+                try { await apiFetch("/auth/logout", { method: "POST" }); } catch { /* local sign-out still applies */ }
+                setUser(null); setMenu(false);
+              }}
                 style={{ background: "none", border: "none", color: C.muted,
                   font: `400 11px ${MONO}`, cursor: "pointer", padding: 0 }}>Sign out</button>
             </div>
@@ -1077,7 +1743,7 @@ export default function SREAgentConsole() {
           {view === "command" && <Command />}
           {view === "watch" && <Watch svcName={svc} setSvc={setSvc} can={can} />}
           {view === "alerts" && <Alerts can={can} />}
-          {view === "admin" && <Admin />}
+          {view === "admin" && <Admin user={user} />}
         </div>
       </div>
     </div>

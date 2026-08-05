@@ -32,7 +32,7 @@ import httpx
 
 from .base import Datasource, DatasourceError, Field_, Frame, Kind, QueryRequest, Tenancy
 
-_SELECTOR = re.compile(r"\{[^}]*\}")
+_LABEL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class LokiDatasource(Datasource):
@@ -40,7 +40,11 @@ class LokiDatasource(Datasource):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._client = httpx.AsyncClient(timeout=float(self.settings.get("timeout_s", 60)))
+        self._client = httpx.AsyncClient(
+            timeout=float(self.settings.get("timeout_s", 60)),
+            verify=self._verify(),
+            follow_redirects=False,
+        )
         self.derived_fields = self.settings.get("derived_fields", [
             {"name": "trace_id", "pattern": r"trace_id=([0-9a-f]{16,32})", "link": "tempo:{value}"},
             {"name": "order_id", "pattern": r"order[_-]?id[=:]\s*(\w+)", "link": None},
@@ -50,24 +54,37 @@ class LokiDatasource(Datasource):
     def enforce(self, expr: str, tenancy: Tenancy) -> str:
         if not tenancy.enforced:
             return expr
+        if not _LABEL_NAME.fullmatch(tenancy.label):
+            raise DatasourceError(
+                "The organisation tenant label is invalid.",
+                datasource=self.name,
+                retryable=False,
+            )
 
-        def rewrite(match: re.Match[str]) -> str:
-            inner = match.group(0)[1:-1].strip()
+        def rewrite(inner: str) -> str:
             parts = [
                 p for p in _split_matchers(inner)
-                if not p.strip().startswith(f"{tenancy.label}=")
-                and not p.strip().startswith(f"{tenancy.label}=~")
+                if not re.match(
+                    rf"^\s*{re.escape(tenancy.label)}\s*(?:=~|!~|!=|=)",
+                    p,
+                )
             ]
-            parts.append(f'{tenancy.label}="{tenancy.value}"')
+            parts.append(f"{tenancy.label}={json.dumps(tenancy.value)}")
             return "{" + ", ".join(parts) + "}"
 
-        rewritten, count = _SELECTOR.subn(rewrite, expr)
-        if count == 0:
+        selectors = _selector_spans(expr)
+        if not selectors:
             raise DatasourceError(
                 "A LogQL query needs at least one stream selector, e.g. {app=\"checkout\"}.",
                 datasource=self.name, retryable=False,
             )
-        return rewritten
+        output, cursor = [], 0
+        for start, end in selectors:
+            output.append(expr[cursor:start])
+            output.append(rewrite(expr[start + 1:end - 1]))
+            cursor = end
+        output.append(expr[cursor:])
+        return "".join(output)
 
     # -- queries -----------------------------------------------------------
     async def query_range(self, req: QueryRequest, tenancy: Tenancy) -> Frame:
@@ -190,18 +207,53 @@ class LokiDatasource(Datasource):
 
     async def _get(self, path: str, params: dict, tenancy: Tenancy) -> dict:
         try:
-            response = await self._client.get(
-                f"{self.url}{path}", params=params,
-                headers={**self._auth_headers(), **self._tenant_headers(tenancy)},
-            )
+            async with self._client.stream(
+                "GET",
+                f"{self.url}{path}",
+                params=params,
+                headers=self._headers(tenancy),
+            ) as response:
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    data.extend(chunk)
+                    if len(data) > 32 * 1024 * 1024:
+                        raise DatasourceError(
+                            f"{self.name} returned more than 32 MiB. Narrow the query.",
+                            datasource=self.name,
+                            retryable=False,
+                        )
         except httpx.TimeoutException:
             raise DatasourceError(
                 f"{self.name} timed out. Loki scans by time range — try a shorter window "
                 "or add a label matcher to narrow the streams.",
                 datasource=self.name,
             )
+        except httpx.ConnectError:
+            raise DatasourceError(
+                f"Cannot reach {self.name} at {self.url}.",
+                datasource=self.name,
+            )
+        except httpx.HTTPError as exc:
+            raise DatasourceError(
+                f"{self.name} closed the connection unexpectedly ({type(exc).__name__}).",
+                datasource=self.name,
+            ) from exc
+        try:
+            body = json.loads(data)
+        except json.JSONDecodeError as exc:
+            raise DatasourceError(
+                f"{self.name} returned invalid JSON.",
+                datasource=self.name,
+            ) from exc
+        if not isinstance(body, dict):
+            raise DatasourceError(
+                f"{self.name} returned an unexpected JSON shape.",
+                datasource=self.name,
+                retryable=False,
+            )
         if response.status_code == 400:
-            raise DatasourceError(f"Loki rejected this query: {response.text[:200]}",
+            detail = body.get("error")
+            raise DatasourceError(f"Loki rejected this query: {str(detail or 'invalid expression')[:200]}",
                                   datasource=self.name, retryable=False)
         if response.status_code == 429:
             raise DatasourceError(
@@ -209,17 +261,37 @@ class LokiDatasource(Datasource):
                 "is too wide for the ingester; try under 1h or query the store directly.",
                 datasource=self.name,
             )
-        response.raise_for_status()
-        return response.json()
+        if response.status_code in {401, 403}:
+            raise DatasourceError(
+                f"{self.name} rejected its configured credentials.",
+                datasource=self.name,
+                retryable=False,
+            )
+        if response.status_code < 200 or response.status_code >= 300:
+            raise DatasourceError(
+                f"{self.name} returned HTTP {response.status_code}.",
+                datasource=self.name,
+            )
+        if not isinstance(body, dict) or body.get("status") != "success":
+            raise DatasourceError(
+                f"{self.name} returned an unsuccessful Loki response.",
+                datasource=self.name,
+                retryable=False,
+            )
+        return body
 
 
 def _split_matchers(inner: str) -> list[str]:
     """Split on commas that are not inside quotes."""
-    parts, buf, quote = [], [], None
+    parts, buf, quote, escaped = [], [], None, False
     for ch in inner:
         if quote:
             buf.append(ch)
-            if ch == quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\" and quote in {'"', "'"}:
+                escaped = True
+            elif ch == quote:
                 quote = None
         elif ch in "\"'`":
             quote = ch
@@ -232,6 +304,49 @@ def _split_matchers(inner: str) -> list[str]:
     if tail := "".join(buf).strip():
         parts.append(tail)
     return [p for p in parts if p]
+
+
+def _selector_spans(expr: str) -> list[tuple[int, int]]:
+    """Locate stream selectors while ignoring braces inside quoted filters."""
+    spans: list[tuple[int, int]] = []
+    quote: str | None = None
+    escaped = False
+    start: int | None = None
+    for index, char in enumerate(expr):
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote in {'"', "'"}:
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in {'"', "'", "`"}:
+            quote = char
+        elif char == "{":
+            if start is not None:
+                raise DatasourceError(
+                    "Nested braces are not valid in a LogQL stream selector.",
+                    datasource="loki",
+                    retryable=False,
+                )
+            start = index
+        elif char == "}":
+            if start is None:
+                raise DatasourceError(
+                    "Unmatched closing brace in LogQL query.",
+                    datasource="loki",
+                    retryable=False,
+                )
+            spans.append((start, index + 1))
+            start = None
+    if quote or start is not None:
+        raise DatasourceError(
+            "Unterminated quote or stream selector in LogQL query.",
+            datasource="loki",
+            retryable=False,
+        )
+    return spans
 
 
 def _is_metric_query(expr: str) -> bool:

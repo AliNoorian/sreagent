@@ -15,22 +15,16 @@ up: .env ## Start the full stack
 wait: ## Block until the API reports ready
 	@until curl -fsS localhost:8080/healthz >/dev/null 2>&1; do sleep 2; done
 
-demo: up ## Start the stack plus a breakable sample app and seed 24h of history
-	docker compose --profile demo up -d --build faultbox
-	docker compose exec -T api python -m app.seed --hours 24
-	@echo "Sample service 'checkout' is live. Break it with: make chaos KIND=latency"
-
-chaos: ## Inject a fault into the demo app (KIND=latency|errors|leak|dependency)
-	curl -fsS -XPOST localhost:8090/chaos/$(KIND) && echo "Injected $(KIND)."
-
-apply: ## Reconcile catalog/ and dashboards/ into the running install
-	docker compose exec -T api python -m app.provision apply /catalog
-
 evals: ## Replay recorded incidents against the copilot and score the answers
 	docker compose exec -T copilot python -m evals.run --cases evals/cases
 
 llm-check: .env ## Validate the configured /v1 endpoint, API key and model
 	docker compose run --rm --no-deps copilot python -m app.llm_check
+
+upgrade-management: ## Apply managed-connections/alerting migration to an existing DB
+	docker compose exec -T postgres \
+		psql -v ON_ERROR_STOP=1 -U sreagent -d sreagent \
+		< deploy/postgres/003_connections_alerting.sql
 
 logs: ## Tail everything
 	docker compose logs -f --tail=100
@@ -41,14 +35,14 @@ down: ## Stop, keep data
 nuke: ## Stop and delete all data
 	docker compose down -v
 
-.PHONY: help up wait demo chaos apply evals llm-check logs down nuke
+.PHONY: help up wait evals llm-check upgrade-management logs down nuke
 
 rules: ## Regenerate Prometheus SLO rules from the catalog and hot-reload
-	docker compose exec -T ruler python -m ruler render --out /rules/slo.yml
-	curl -fsS -XPOST localhost:9090/-/reload && echo "Prometheus reloaded."
+	docker compose restart ruler
+	@echo "Ruler restarted; it will regenerate rules and reload Prometheus."
 
 users: ## Print the bootstrap admin credentials
-	docker compose logs api | grep -m1 "bootstrap admin"
+	docker compose logs api | grep -m1 "bootstrap administrator"
 
 target-env: ## Create the per-host target-runtime environment file
 	@test -f deploy/target-runtime/.env || \
