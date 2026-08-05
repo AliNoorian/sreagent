@@ -10,14 +10,39 @@ const MONO = '"SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace';
 const SANS = 'ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 const C = {
-  bg: "#080C14", panel: "#101724", panelHi: "#16202F", line: "#223047",
-  text: "#E8EDF5", muted: "#8397AE", dim: "#566A82",
-  ice: "#62B6FF", mint: "#4ED4A9", gold: "#F0B34A", rose: "#FF6183", violet: "#9B8CF0",
+  bg: "#070A10", panel: "#0D131D", panelHi: "#121A27", line: "#202A3A",
+  text: "#F4F7FB", muted: "#94A3B8", dim: "#627086",
+  ice: "#68A7FF", mint: "#42D3A4", gold: "#F6C453", rose: "#FF6B81", violet: "#A78BFA",
 };
 
 const PRODUCT_NAME = "SREAgent";
 const PRODUCT_WORDMARK = "SREAGENT";
 const API = "/api/v1";
+
+function Icon({ name, size = 16, strokeWidth = 1.8 }) {
+  const paths = {
+    overview: <><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></>,
+    fleet: <><path d="M3 12h4l2.1-5 4.2 10 2.2-5H21" /><path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" /></>,
+    watch: <><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.5" /></>,
+    alerts: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
+    servers: <><rect x="3" y="4" width="18" height="6" rx="2" /><rect x="3" y="14" width="18" height="6" rx="2" /><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6" /></>,
+    admin: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1V21h-4v-.09a1.7 1.7 0 0 0-1.1-1.51 1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1-.4H3v-4h.09A1.7 1.7 0 0 0 4.6 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1V3h4v.09A1.7 1.7 0 0 0 15.5 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.14.38.36.72.6 1 .27.3.64.48 1 .5h.09v4H21a1.7 1.7 0 0 0-1.6.5Z" /></>,
+    spark: <><path d="m12 3 1.05 4.25L17 9l-3.95 1.75L12 15l-1.05-4.25L7 9l3.95-1.75L12 3Z" /><path d="m18.5 15 .55 2.2L21 18l-1.95.8-.55 2.2-.55-2.2L16 18l1.95-.8.55-2.2ZM5.5 13l.7 2.8L9 17l-2.8 1.2L5.5 21l-.7-2.8L2 17l2.8-1.2.7-2.8Z" /></>,
+    menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
+    chevron: <path d="m9 18 6-6-6-6" />,
+    close: <><path d="m7 7 10 10M17 7 7 17" /></>,
+    logo: <><path d="M5 17 12 5l7 12" /><path d="M8 14h8M12 5v14" /></>,
+  };
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round"
+    strokeLinejoin="round" aria-hidden="true">{paths[name] || paths.overview}</svg>;
+}
+
+function initials(name = "") {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return (parts.length > 1 ? `${parts[0][0]}${parts.at(-1)[0]}` : parts[0]?.slice(0, 2) || "SR")
+    .toUpperCase();
+}
 
 function cookie(name) {
   const encoded = `${encodeURIComponent(name)}=`;
@@ -185,23 +210,20 @@ function formatBytes(value) {
 
 /* --- primitives ----------------------------------------------------------- */
 const Label = ({ children, style }) => (
-  <div style={{ font: `500 9.5px ${MONO}`, letterSpacing: "0.15em", textTransform: "uppercase",
-    color: C.dim, ...style }}>{children}</div>
+  <div className="sre-label" style={{ fontFamily: MONO, ...style }}>{children}</div>
 );
 
 const DsBadge = ({ ds }) => (
   <span style={{ font: `500 8px ${MONO}`, letterSpacing: "0.1em", color: DS[ds].color,
     border: `1px solid ${DS[ds].color}44`, background: `${DS[ds].color}12`,
-    padding: "1.5px 5px", borderRadius: 2 }}>{DS[ds].label}</span>
+    padding: "2px 6px", borderRadius: 999 }}>{DS[ds].label}</span>
 );
 
 function Panel({ title, ds, right, children, pad = 14, note, style }) {
   return (
-    <div style={{ background: C.panel, border: `1px solid ${C.line}`, borderRadius: 4,
-      display: "flex", flexDirection: "column", minWidth: 0, ...style }}>
+    <div className="sre-panel" style={style}>
       {title && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 13px",
-          borderBottom: `1px solid ${C.line}` }}>
+        <div className="sre-panel-head">
           <Label>{title}</Label>
           {ds && <DsBadge ds={ds} />}
           <div style={{ flex: 1 }} />
@@ -210,7 +232,7 @@ function Panel({ title, ds, right, children, pad = 14, note, style }) {
       )}
       <div style={{ padding: pad, flex: 1, minWidth: 0 }}>{children}</div>
       {note && (
-        <div style={{ padding: "0 13px 10px", font: `400 10.5px/1.5 ${SANS}`, color: C.dim }}>{note}</div>
+        <div className="sre-panel-note" style={{ fontFamily: SANS }}>{note}</div>
       )}
     </div>
   );
@@ -252,16 +274,9 @@ const Bar = ({ v, color, h = 4 }) => (
 );
 
 const Btn = ({ children, kind = "ghost", disabled, title, onClick, style }) => {
-  const base = { font: `500 11px ${MONO}`, padding: "6px 12px", borderRadius: 3,
-    cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.35 : 1,
-    transition: "opacity .15s", ...style };
-  const kinds = {
-    primary: { background: C.ice, border: "none", color: "#06101C" },
-    warn: { background: C.gold, border: "none", color: "#141008" },
-    ghost: { background: "transparent", border: `1px solid ${C.line}`, color: C.muted },
-  };
   return (
-    <button disabled={disabled} title={title} onClick={onClick} style={{ ...kinds[kind], ...base }}>
+    <button className={`sre-button is-${kind}`} disabled={disabled} title={title}
+      onClick={onClick} style={{ fontFamily: MONO, ...style }}>
       {children}
     </button>
   );
@@ -474,10 +489,10 @@ function Login({ onIn }) {
               </div>
 
               <Label style={{ marginBottom: 6 }}>Login</Label>
-              <input value={email} onChange={(e) => setEmail(e.target.value)}
+              <input className="sre-input" value={email} onChange={(e) => setEmail(e.target.value)}
                 style={inputStyle} />
               <Label style={{ margin: "14px 0 6px" }}>Password</Label>
-              <input type="password" value={pw} placeholder="Your SREAgent password"
+              <input className="sre-input" type="password" value={pw} placeholder="Your SREAgent password"
                 onChange={(e) => { setPw(e.target.value); setErr(""); }}
                 onKeyDown={(e) => e.key === "Enter" && submit()} style={inputStyle} />
 
@@ -503,9 +518,7 @@ function Login({ onIn }) {
 }
 
 const inputStyle = {
-  width: "100%", boxSizing: "border-box", background: "#0A1018",
-  border: `1px solid ${C.line}`, borderRadius: 3, color: C.text,
-  font: `400 12.5px ${MONO}`, padding: "10px 12px", outline: "none",
+  fontFamily: MONO,
 };
 
 function GlobalAsk({ can, context, onClose }) {
@@ -612,30 +625,26 @@ function GlobalAsk({ can, context, onClose }) {
   const statusColor = run.status === "completed" ? C.mint
     : run.status === "failed" || run.status === "cancelled" ? C.rose
     : C.gold;
-  return <div style={{ padding: "10px 15px", borderBottom: `1px solid ${C.line}`,
-    background: "linear-gradient(90deg, rgba(98,182,255,.07), rgba(155,140,240,.05))",
-    flexShrink: 0, maxHeight: 390, overflowY: "auto" }}>
-    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 7 }}>
-      <span style={{ width: 7, height: 7, borderRadius: 2, background: C.ice,
-        boxShadow: `0 0 10px ${C.ice}` }} />
-      <span style={{ font: `500 11px ${MONO}`, color: C.text }}>
+  return <section className="sre-ask">
+    <div className="sre-ask-head">
+      <span className="sre-ai-orb"><Icon name="spark" size={14} /></span>
+      <span style={{ font: `650 11px ${MONO}`, color: C.text }}>
         Ask {PRODUCT_NAME}
       </span>
       <span style={{ font: `400 9px ${MONO}`, color: C.violet,
-        border: `1px solid ${C.violet}55`, padding: "2px 6px", borderRadius: 2 }}>
-        GLOBAL
+        border: `1px solid ${C.violet}55`, padding: "2px 7px", borderRadius: 999 }}>
+        AI INVESTIGATION
       </span>
       <span style={{ font: `400 10px ${MONO}`, color: C.dim }}>
-        context · {context.label}{context.service ? ` · ${context.service}` : ""}
+        Scoped to {context.label}{context.service ? ` / ${context.service}` : ""}
       </span>
       <div style={{ flex: 1 }} />
-      <button aria-label={`Close Ask ${PRODUCT_NAME}`} title="Close"
-        onClick={onClose} style={{ width: 24, height: 24, borderRadius: 3,
-          border: `1px solid ${C.line}`, color: C.muted, background: "transparent",
-          cursor: "pointer", font: `500 15px ${MONO}`, lineHeight: 1 }}>×</button>
+      <button className="sre-icon-button" aria-label={`Close Ask ${PRODUCT_NAME}`} title="Close"
+        onClick={onClose}><Icon name="close" size={14} /></button>
     </div>
-    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-      <input value={question} onChange={(event) => { setQuestion(event.target.value); setFeedback(""); }}
+    <div className="sre-ask-row">
+      <input className="sre-input" value={question}
+        onChange={(event) => { setQuestion(event.target.value); setFeedback(""); }}
         disabled={run.status === "running"}
         onKeyDown={(event) => event.key === "Enter" && !event.shiftKey && ask()}
         placeholder="Ask about a service, server, agent, alert, metric, log, or runbook…"
@@ -648,8 +657,7 @@ function GlobalAsk({ can, context, onClose }) {
     </div>
     {feedback && <div style={{ font: `400 9.5px/1.5 ${MONO}`, color: C.gold,
       marginTop: 6 }}>{feedback}</div>}
-    {run.status !== "idle" && <div style={{ marginTop: 8, border: `1px solid ${C.line}`,
-      background: "rgba(8,12,20,.72)", borderRadius: 3, padding: "9px 11px" }}>
+    {run.status !== "idle" && <div className="sre-ask-result">
       <div style={{ display: "flex", alignItems: "center", gap: 7,
         font: `500 9px ${MONO}`, color: statusColor, letterSpacing: ".08em",
         textTransform: "uppercase" }}>
@@ -685,7 +693,7 @@ function GlobalAsk({ can, context, onClose }) {
         </div>
       </div>}
     </div>}
-  </div>;
+  </section>;
 }
 
 /* --- Command -------------------------------------------------------------- */
@@ -723,7 +731,7 @@ function Command() {
         ))}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1.35fr 1fr", gap: 10 }}>
+      <div className="sre-layout-two" style={{ display: "grid", gridTemplateColumns: "1.35fr 1fr", gap: 10 }}>
         <Panel title="Error budget by service" ds="prom" pad={0}
           note="Sorted by who runs out first. This is the meeting agenda.">
           <div style={{ display: "grid", gridTemplateColumns: "1.4fr .9fr 1.5fr .6fr .6fr .9fr",
@@ -784,7 +792,7 @@ function Command() {
         </Panel>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+      <div className="sre-layout-three" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
         <Panel title="Delivery health · 30d" ds="prom">
           {[["Deploy frequency", "4.2 / day", C.mint, 0.8],
             ["Change failure rate", "9.1%", C.gold, 0.4],
@@ -857,12 +865,13 @@ function Watch({ svcName, setSvc, can }) {
     <div style={{ display: "grid", gap: 10 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <Label>service</Label>
-        <select value={svcName} onChange={(e) => setSvc(e.target.value)}
+        <select className="sre-input" value={svcName} onChange={(e) => setSvc(e.target.value)}
           style={{ ...inputStyle, width: "auto", padding: "6px 10px", fontSize: 11.5 }}>
           {SERVICES.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
         </select>
         <Label style={{ marginLeft: 8 }}>env</Label>
-        <select style={{ ...inputStyle, width: "auto", padding: "6px 10px", fontSize: 11.5 }}>
+        <select className="sre-input"
+          style={{ ...inputStyle, width: "auto", padding: "6px 10px", fontSize: 11.5 }}>
           <option>prod</option><option>staging</option>
         </select>
         <div style={{ flex: 1 }} />
@@ -952,7 +961,7 @@ function Watch({ svcName, setSvc, can }) {
         </div>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+      <div className="sre-layout-two" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         <Panel title="Error patterns" ds="loki"
           note="Clustered by Loki's pattern parser. 11,324 lines become four distinct failures.">
           {PATTERNS.map((p) => (
@@ -1002,7 +1011,7 @@ function Alerts({ can }) {
   }, []);
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1.7fr 1fr", gap: 10, alignItems: "start" }}>
+    <div className="sre-layout-two" style={{ display: "grid", gridTemplateColumns: "1.7fr 1fr", gap: 10, alignItems: "start" }}>
       <div style={{ display: "grid", gap: 10 }}>
         <Panel title="Firing now" ds="am" pad={0}
           right={<span style={{ font: `400 10px ${MONO}`, color: C.dim }}>grouped by service</span>}
@@ -1276,13 +1285,16 @@ const Field = ({ label, children, wide }) => (
   </label>
 );
 
-const TextInput = (props) => <input {...props} style={{ ...inputStyle, ...(props.style || {}) }} />;
+const TextInput = (props) => <input {...props} className={`sre-input ${props.className || ""}`}
+  style={{ ...inputStyle, ...(props.style || {}) }} />;
 const TextArea = (props) => (
-  <textarea {...props} style={{ ...inputStyle, resize: "vertical", minHeight: 72,
+  <textarea {...props} className={`sre-input ${props.className || ""}`}
+    style={{ ...inputStyle, resize: "vertical", minHeight: 72,
     lineHeight: 1.5, ...(props.style || {}) }} />
 );
 const SelectInput = (props) => (
-  <select {...props} style={{ ...inputStyle, appearance: "auto", ...(props.style || {}) }} />
+  <select {...props} className={`sre-input ${props.className || ""}`}
+    style={{ ...inputStyle, appearance: "auto", ...(props.style || {}) }} />
 );
 const Check = ({ checked, onChange, children }) => (
   <label style={{ display: "flex", gap: 7, alignItems: "center",
@@ -1681,7 +1693,7 @@ function AlertManagementPanel({ user }) {
   };
 
   return <div style={{ display: "grid", gap: 10 }}>
-    <div style={{ display: "grid", gridTemplateColumns: "1.45fr 1fr", gap: 10 }}>
+    <div className="sre-layout-two" style={{ display: "grid", gridTemplateColumns: "1.45fr 1fr", gap: 10 }}>
       <Panel title="Live Alertmanager alerts" ds="am"
         right={<Btn onClick={loadAlertmanager}>Refresh</Btn>}
         note="Alert state and silences are read from the default managed Alertmanager connection.">
@@ -1833,7 +1845,7 @@ function AlertManagementPanel({ user }) {
       </div>
     </Panel>}
 
-    <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 10 }}>
+    <div className="sre-layout-two" style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 10 }}>
       <Panel title="Alert routes" ds="pg"
         right={<Btn kind="primary" disabled={!channels.length} onClick={() => {
           setRouteId(null); setRoute({ name: "", enabled: true, priority: 100,
@@ -2628,7 +2640,7 @@ function AccessPanel({ user }) {
         </Btn>
       </div>)}
     </Panel>
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+    <div className="sre-layout-two" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
       <Panel title="Current principal" ds="pg">
         {[["login", user.login], ["organisation", user.org?.slug || "main"],
           ["role", user.role], ["teams", (user.teams || []).join(", ") || "none"]].map(([key, value]) =>
@@ -2670,7 +2682,8 @@ function Admin({ user, onNavigate }) {
     {section === "setup" && <SetupPanel openSection={setSection} openView={onNavigate} />}
     {section === "connections" && <ConnectionsPanel />}
     {section === "alerting" && <AlertManagementPanel user={user} />}
-    {section === "model" && <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
+    {section === "model" && <div className="sre-layout-two"
+      style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
       <LLMProviderPanel /></div>}
     {section === "access" && <AccessPanel user={user} />}
   </div>;
@@ -2684,6 +2697,7 @@ export default function SREAgentConsole() {
   const [view, setView] = useState("command");
   const [svc, setSvc] = useState("checkout");
   const [menu, setMenu] = useState(false);
+  const [mobileNav, setMobileNav] = useState(false);
   const [askOpen, setAskOpen] = useState(() => {
     try { return window.localStorage.getItem("sreagent.ask") !== "closed"; }
     catch { return true; }
@@ -2721,20 +2735,15 @@ export default function SREAgentConsole() {
     <style>{`
       @keyframes sreDrift { 0% { transform: translate3d(0,0,0) scale(1) }
         100% { transform: translate3d(4%, -3%, 0) scale(1.12) } }
-      @keyframes srePulse { 0%,100% { opacity:.35 } 50% { opacity:1 } }
-      @keyframes sreIn { from { opacity:0; transform: translateY(4px) } to { opacity:1; transform:none } }
-      @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
-      ::-webkit-scrollbar { width: 9px; height: 9px }
-      ::-webkit-scrollbar-thumb { background: #24344B; border-radius: 5px }
-      ::-webkit-scrollbar-track { background: transparent }
-      select, input, button { font-family: inherit }
-      select option { background: #101724 }
     `}</style>
   );
 
-  if (user === undefined) return <div style={{ height: 780, display: "grid", placeItems: "center",
-    background: C.bg, color: C.dim, border: `1px solid ${C.line}`, borderRadius: 5,
-    font: `400 11px ${MONO}` }}>checking session…</div>;
+  if (user === undefined) return <div className="sre-loading-screen" style={{ display: "grid",
+    placeItems: "center", background: C.bg, color: C.dim, font: `500 10px ${MONO}` }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+      <span className="sre-status-orb" /> Establishing secure session…
+    </div>
+  </div>;
   if (needsBootstrap) return <>{css}<FirstRunSetup onComplete={(current) => {
     setNeedsBootstrap(false);
     setUser(current);
@@ -2744,142 +2753,161 @@ export default function SREAgentConsole() {
   if (!user) return <>{css}<Login onIn={(u) => { setUser(u); setRole(u.role); }} /></>;
 
   const NAV = [
-    { id: "command", label: "Command", sub: "fleet & budgets" },
-    { id: "one-shot", label: "One Shot", sub: "all servers & agents" },
-    { id: "watch", label: "Watch", sub: "service signals" },
-    { id: "alerts", label: "Alerts", sub: "firing & on-call" },
+    { id: "command", label: "Overview", sub: "Reliability posture", icon: "overview", group: "operate" },
+    { id: "one-shot", label: "One Shot", sub: "Fleet & agent health", icon: "fleet", group: "operate" },
+    { id: "watch", label: "Service Watch", sub: "Signals & dependencies", icon: "watch", group: "operate" },
+    { id: "alerts", label: "Alerts", sub: "Firing & on-call", icon: "alerts", group: "operate" },
     ...(can("Admin") ? [
-      { id: "servers", label: "Servers", sub: "inventory & enrollment" },
-      { id: "admin", label: "Admin", sub: "users, access & sources" },
+      { id: "servers", label: "Servers", sub: "Inventory & enrollment", icon: "servers", group: "manage" },
+      { id: "admin", label: "Administration", sub: "Access & integrations", icon: "admin", group: "manage" },
     ] : []),
   ];
   const active = NAV.find((n) => n.id === view) || NAV[0];
+  const navigate = (nextView) => {
+    setView(nextView);
+    setMobileNav(false);
+    setMenu(false);
+  };
+  const pageCount = ALERTS.filter((alert) => alert.sev === "page").length;
+  const period = view === "command" ? "30-day posture"
+    : view === "alerts" ? "Last 24 hours"
+    : view === "one-shot" ? "Live · configurable history"
+    : view === "servers" ? "Live inventory"
+    : view === "admin" ? "Control plane settings"
+    : "Last 6 hours · 30s refresh";
 
   return (
-    <div style={{ background: C.bg, color: C.text, height: 780, display: "flex",
-      flexDirection: "column", fontFamily: SANS, borderRadius: 5, overflow: "hidden",
-      border: `1px solid ${C.line}` }}>
+    <div className="sre-shell" style={{ color: C.text, fontFamily: SANS }}>
       {css}
 
-      {/* top bar */}
-      <div style={{ display: "flex", alignItems: "center", gap: 16, padding: "0 15px", height: 48,
-        borderBottom: `1px solid ${C.line}`, background: C.panelHi, flexShrink: 0 }}>
-        <span style={{ font: `500 12px ${MONO}`, letterSpacing: "0.26em", color: C.ice }}>
-          {PRODUCT_WORDMARK}
-        </span>
-        <span style={{ font: `400 10.5px ${MONO}`, color: C.dim,
-          border: `1px solid ${C.line}`, padding: "3px 8px", borderRadius: 2 }}>
-          {user.org?.slug || "main"}
-        </span>
-        <div style={{ display: "flex", gap: 2, marginLeft: 8 }}>
-          {NAV.map((n) => (
-            <button key={n.id} onClick={() => setView(n.id)}
-              style={{ background: view === n.id ? C.panel : "transparent",
-                border: `1px solid ${view === n.id ? C.line : "transparent"}`,
-                borderBottom: view === n.id ? `1px solid ${C.ice}` : "1px solid transparent",
-                color: view === n.id ? C.text : C.muted, font: `500 11.5px ${MONO}`,
-                padding: "6px 13px", borderRadius: 3, cursor: "pointer" }}>
-              {n.label}
-            </button>
-          ))}
-        </div>
-        <div style={{ flex: 1 }} />
-        {!askOpen && <button onClick={openAsk}
-          style={{ background: `${C.ice}12`, border: `1px solid ${C.ice}55`,
-            color: C.ice, font: `500 10.5px ${MONO}`, padding: "5px 9px",
-            borderRadius: 3, cursor: "pointer" }}>
-          Ask {PRODUCT_NAME}
-        </button>}
-        {ALERTS.filter((a) => a.sev === "page").length > 0 && (
-          <span onClick={() => setView("alerts")} style={{ display: "flex", alignItems: "center", gap: 6,
-            font: `500 10.5px ${MONO}`, color: C.rose, cursor: "pointer",
-            border: `1px solid ${C.rose}44`, background: `${C.rose}12`,
-            padding: "4px 9px", borderRadius: 2 }}>
-            <span style={{ width: 5, height: 5, borderRadius: "50%", background: C.rose,
-              animation: "srePulse 1.4s ease-in-out infinite" }} />
-            2 pages
+      {mobileNav && <button className="sre-mobile-backdrop" aria-label="Close navigation"
+        onClick={() => setMobileNav(false)} />}
+
+      <aside className={`sre-sidebar ${mobileNav ? "is-open" : ""}`}>
+        <div className="sre-brand">
+          <span className="sre-brand-mark"><Icon name="logo" size={20} strokeWidth={2} /></span>
+          <span>
+            <span className="sre-brand-name" style={{ fontFamily: MONO }}>{PRODUCT_WORDMARK}</span>
+            <span className="sre-brand-sub">Reliability control plane</span>
           </span>
-        )}
-        <div style={{ position: "relative" }}>
-          <button onClick={() => setMenu(!menu)} style={{ display: "flex", alignItems: "center", gap: 8,
-            background: "transparent", border: `1px solid ${C.line}`, borderRadius: 3,
-            padding: "5px 10px", cursor: "pointer", color: C.text }}>
-            <span style={{ width: 20, height: 20, borderRadius: 3, background: C.violet,
-              font: `500 9.5px ${MONO}`, color: "#0A0D18", display: "flex",
-              alignItems: "center", justifyContent: "center" }}>MO</span>
-            <span style={{ font: `400 11px ${MONO}` }}>{user.name.split(" ")[0]}</span>
-            <span style={{ font: `500 8.5px ${MONO}`, letterSpacing: "0.1em", color: C.ice,
-              border: `1px solid ${C.ice}44`, padding: "1px 5px", borderRadius: 2,
-              textTransform: "uppercase" }}>{role}</span>
-          </button>
-          {menu && (
-            <div style={{ position: "absolute", right: 0, top: 38, width: 232, background: C.panel,
-              border: `1px solid ${C.line}`, borderRadius: 4, padding: 12, zIndex: 20,
-              boxShadow: "0 12px 32px rgba(0,0,0,.5)", animation: "sreIn .15s ease both" }}>
-              <div style={{ font: `400 11px ${MONO}`, color: C.text }}>{user.login}</div>
-              <div style={{ font: `400 10px ${MONO}`, color: C.dim, marginTop: 4 }}>
-                signed in via {user.via} · teams: {(user.teams || []).join(", ") || "none"}
+        </div>
+        <nav className="sre-nav-scroll" aria-label="Primary navigation">
+          {["operate", "manage"].map((group) => {
+            const items = NAV.filter((item) => item.group === group);
+            if (!items.length) return null;
+            return <div className="sre-nav-group" key={group}>
+              <div className="sre-nav-label">{group}</div>
+              {items.map((item) => <button key={item.id} type="button"
+                className={`sre-nav-item ${view === item.id ? "is-active" : ""}`}
+                aria-current={view === item.id ? "page" : undefined}
+                onClick={() => navigate(item.id)}>
+                <span className="sre-nav-icon"><Icon name={item.icon} size={15} /></span>
+                <span className="sre-nav-copy">
+                  <span className="sre-nav-name">{item.label}</span>
+                  <span className="sre-nav-sub">{item.sub}</span>
+                </span>
+                <Icon name="chevron" size={12} />
+              </button>)}
+            </div>;
+          })}
+        </nav>
+        <div className="sre-sidebar-foot">
+          <span className="sre-status-orb" />
+          <span style={{ minWidth: 0 }}>
+            <span style={{ display: "block", color: C.text, font: `650 10px ${MONO}` }}>
+              Control plane online
+            </span>
+            <span style={{ display: "block", color: C.dim, font: `400 9px ${MONO}`,
+              marginTop: 3, overflow: "hidden", textOverflow: "ellipsis" }}>
+              {user.org?.slug || "main"} · authenticated
+            </span>
+          </span>
+        </div>
+      </aside>
+
+      <main className="sre-main">
+        <header className="sre-topbar">
+          <button className="sre-icon-button sre-mobile-menu" aria-label="Open navigation"
+            onClick={() => setMobileNav(true)}><Icon name="menu" size={17} /></button>
+          <div className="sre-breadcrumb" style={{ fontFamily: MONO }}>
+            <span>{user.org?.slug || "main"}</span>
+            <Icon name="chevron" size={11} />
+            <span className="sre-breadcrumb-current">{active.label}</span>
+          </div>
+          <div className="sre-top-spacer" />
+          <span className="sre-live-chip" style={{ fontFamily: MONO }}>Live control plane</span>
+          {!askOpen && <button className="sre-ask-trigger" onClick={openAsk}>
+            <Icon name="spark" size={14} /><span>Ask {PRODUCT_NAME}</span>
+          </button>}
+          {pageCount > 0 && <button className="sre-alert-chip" onClick={() => navigate("alerts")}>
+            <Icon name="alerts" size={14} />
+            <span>{pageCount} active {pageCount === 1 ? "page" : "pages"}</span>
+          </button>}
+          <div style={{ position: "relative" }}>
+            <button className="sre-account-button" onClick={() => setMenu(!menu)}
+              aria-expanded={menu} aria-haspopup="menu">
+              <span className="sre-avatar" style={{ fontFamily: MONO }}>{initials(user.name)}</span>
+              <span className="sre-account-name" style={{ font: `550 10.5px ${MONO}` }}>
+                {user.name.split(" ")[0]}
+              </span>
+              <span className="sre-role-chip" style={{ fontFamily: MONO }}>{role}</span>
+            </button>
+            {menu && <div className="sre-account-menu" role="menu">
+              <div style={{ font: `600 11px ${MONO}`, color: C.text }}>{user.name}</div>
+              <div style={{ font: `400 9.5px/1.55 ${MONO}`, color: C.dim, marginTop: 4 }}>
+                {user.login} · via {user.via}<br />
+                teams: {(user.teams || []).join(", ") || "none"}
               </div>
-              <div style={{ height: 1, background: C.line, margin: "11px 0" }} />
-              <Label style={{ marginBottom: 7 }}>view as role</Label>
-              <div style={{ display: "flex", gap: 5 }}>
+              <div style={{ height: 1, background: C.line, margin: "13px 0" }} />
+              <Label style={{ marginBottom: 8 }}>Preview permissions</Label>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
                 {["Viewer", "Editor", "Admin", "Owner"]
-                  .filter((r) => ROLE_RANK[r] <= ROLE_RANK[user.role])
-                  .map((r) => (
-                  <button key={r} onClick={() => setRole(r)}
-                    style={{ flex: 1, background: role === r ? C.ice : "transparent",
-                      border: `1px solid ${role === r ? C.ice : C.line}`,
-                      color: role === r ? "#06101C" : C.muted, font: `500 10px ${MONO}`,
-                      padding: "5px 0", borderRadius: 2, cursor: "pointer" }}>{r}</button>
-                ))}
+                  .filter((candidate) => ROLE_RANK[candidate] <= ROLE_RANK[user.role])
+                  .map((candidate) => <button className={`sre-button ${role === candidate
+                    ? "is-primary" : "is-ghost"}`} key={candidate}
+                    onClick={() => setRole(candidate)} style={{ fontFamily: MONO }}>
+                    {candidate}
+                  </button>)}
               </div>
-              <div style={{ font: `400 10px/1.55 ${SANS}`, color: C.dim, marginTop: 9 }}>
-                Preview a lower role. The API still enforces your real server-side permissions.
+              <div style={{ font: `400 9.5px/1.55 ${SANS}`, color: C.dim, marginTop: 9 }}>
+                UI preview only. Server-side permissions remain authoritative.
               </div>
-              <div style={{ height: 1, background: C.line, margin: "11px 0" }} />
+              <div style={{ height: 1, background: C.line, margin: "13px 0" }} />
               <button onClick={async () => {
                 try { await apiFetch("/auth/logout", { method: "POST" }); } catch { /* local sign-out still applies */ }
                 setUser(null); setMenu(false);
-              }}
-                style={{ background: "none", border: "none", color: C.muted,
-                  font: `400 11px ${MONO}`, cursor: "pointer", padding: 0 }}>Sign out</button>
-            </div>
-          )}
-        </div>
-      </div>
+              }} style={{ color: C.rose, background: "none", border: 0,
+                font: `600 10.5px ${MONO}`, cursor: "pointer", padding: 0 }}>Sign out</button>
+            </div>}
+          </div>
+        </header>
 
-      {askOpen && <GlobalAsk can={can}
-        context={{
+        {askOpen && <GlobalAsk can={can} context={{
           label: active.label,
           view,
           ...(view === "watch" ? { service: svc } : {}),
-        }}
-        onClose={closeAsk} />}
+        }} onClose={closeAsk} />}
 
-      {/* view header */}
-      <div style={{ display: "flex", alignItems: "baseline", gap: 12, padding: "13px 16px 0" }}>
-        <span style={{ font: `500 17px ${MONO}`, letterSpacing: "-0.01em" }}>{active.label}</span>
-        <span style={{ font: `400 11px ${MONO}`, color: C.dim }}>{active.sub}</span>
-        <div style={{ flex: 1 }} />
-        <span style={{ font: `400 10.5px ${MONO}`, color: C.dim }}>
-          {view === "command" ? "last 30d"
-            : view === "alerts" ? "last 24h"
-            : view === "one-shot" ? "configurable range · refresh"
-            : view === "servers" ? "live inventory"
-            : "last 6h · 30s refresh"}
-        </span>
-      </div>
-
-      <div style={{ flex: 1, overflowY: "auto", padding: 16, minHeight: 0 }}>
-        <div key={view} style={{ animation: "sreIn .22s ease both" }}>
-          {view === "command" && <Command />}
-          {view === "one-shot" && <OneShot />}
-          {view === "watch" && <Watch svcName={svc} setSvc={setSvc} can={can} />}
-          {view === "alerts" && <Alerts can={can} />}
-          {view === "servers" && <Servers />}
-          {view === "admin" && <Admin user={user} onNavigate={setView} />}
+        <div className="sre-view-head">
+          <div>
+            <div className="sre-view-eyebrow">{view === "admin" ? "Control plane" : "Operations"}</div>
+            <h1 className="sre-view-title">{active.label}</h1>
+            <p className="sre-view-subtitle">{active.sub}</p>
+          </div>
+          <span className="sre-context-chip" style={{ fontFamily: MONO }}>{period}</span>
         </div>
-      </div>
+
+        <div className="sre-content">
+          <div className="sre-content-inner" key={view} style={{ animation: "sreIn .2s ease both" }}>
+            {view === "command" && <Command />}
+            {view === "one-shot" && <OneShot />}
+            {view === "watch" && <Watch svcName={svc} setSvc={setSvc} can={can} />}
+            {view === "alerts" && <Alerts can={can} />}
+            {view === "servers" && <Servers />}
+            {view === "admin" && <Admin user={user} onNavigate={navigate} />}
+          </div>
+        </div>
+      </main>
     </div>
   );
 }
