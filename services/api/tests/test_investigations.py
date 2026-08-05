@@ -36,6 +36,7 @@ from app.investigations.tooling import (
 from app.routers.investigations import (
     _internal_token,
     _upstream_detail,
+    copilot_status,
     investigate,
 )
 
@@ -94,6 +95,49 @@ class InternalAuthenticationTests(unittest.TestCase):
             "model unavailable",
         )
         self.assertEqual(_upstream_detail(b"not-json", 502), "The copilot failed with HTTP 502.")
+
+
+class CopilotStatusTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.principal = Principal(
+            user_id="11111111-1111-1111-1111-111111111111",
+            login="owner",
+            name="Owner",
+            kind="human",
+            org_id="22222222-2222-2222-2222-222222222222",
+            org_slug="main",
+            role="owner",
+        )
+
+    async def test_status_exposes_readiness_without_provider_secrets(self):
+        provider = SimpleNamespace(
+            enabled=True,
+            api_key_configured=True,
+            provider="openai_compatible",
+            model="qwen/tool-model",
+            base_url="https://private-model.example/v1",
+        )
+        with patch(
+            "app.routers.investigations.get_public_provider",
+            new=AsyncMock(return_value=provider),
+        ):
+            status = await copilot_status(self.principal)
+
+        self.assertTrue(status.configured)
+        self.assertEqual(status.provider, "openai_compatible")
+        self.assertEqual(status.model, "qwen/tool-model")
+        self.assertNotIn("base_url", status.model_dump())
+        self.assertNotIn("api_key", status.model_dump())
+
+    async def test_status_explains_when_no_model_is_connected(self):
+        with patch(
+            "app.routers.investigations.get_public_provider",
+            new=AsyncMock(return_value=None),
+        ):
+            status = await copilot_status(self.principal)
+
+        self.assertFalse(status.configured)
+        self.assertIn("administrator", status.reason)
 
 
 class InvestigationStoreTests(unittest.IsolatedAsyncioTestCase):

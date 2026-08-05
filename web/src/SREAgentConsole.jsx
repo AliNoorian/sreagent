@@ -521,15 +521,45 @@ const inputStyle = {
   fontFamily: MONO,
 };
 
-function GlobalAsk({ can, context, onClose }) {
+function GlobalAsk({ can, context, onClose, onConfigure }) {
   const [question, setQuestion] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [llm, setLlm] = useState({
+    loading: true, configured: false, provider: "", model: "", reason: "",
+  });
   const [run, setRun] = useState({
     status: "idle", runId: "", progress: "", answer: "", evidence: [], error: "",
   });
   const controllerRef = useRef(null);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const status = await apiFetch("/copilot/status");
+        if (active) setLlm({
+          loading: false,
+          configured: status.configured === true,
+          provider: status.provider || "",
+          model: status.model || "",
+          reason: status.reason || "",
+        });
+      } catch (error) {
+        if (active) setLlm({
+          loading: false, configured: false, provider: "", model: "",
+          reason: `Cannot verify the LLM connection: ${error.message}`,
+        });
+      }
+    };
+    const refresh = () => load();
+    load();
+    window.addEventListener("sreagent:llm-config-changed", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("sreagent:llm-config-changed", refresh);
+    };
+  }, []);
 
   const stop = () => {
     controllerRef.current?.abort();
@@ -613,6 +643,12 @@ function GlobalAsk({ can, context, onClose }) {
       }
     } catch (error) {
       if (error.name !== "AbortError") {
+        if (/configure and enable a model provider/i.test(error.message)) {
+          setLlm({
+            loading: false, configured: false, provider: "", model: "",
+            reason: "Ask an administrator to configure and enable a model provider.",
+          });
+        }
         setRun((current) => ({
           ...current, status: "failed", progress: "", error: error.message,
         }));
@@ -635,6 +671,10 @@ function GlobalAsk({ can, context, onClose }) {
         border: `1px solid ${C.violet}55`, padding: "2px 7px", borderRadius: 999 }}>
         AI INVESTIGATION
       </span>
+      <span className={`sre-llm-state ${llm.configured ? "is-ready" : "is-offline"}`}
+        style={{ fontFamily: MONO }}>
+        {llm.loading ? "CHECKING LLM" : llm.configured ? "LLM CONNECTED" : "LLM NOT CONNECTED"}
+      </span>
       <span style={{ font: `400 10px ${MONO}`, color: C.dim }}>
         Scoped to {context.label}{context.service ? ` / ${context.service}` : ""}
       </span>
@@ -649,12 +689,22 @@ function GlobalAsk({ can, context, onClose }) {
         onKeyDown={(event) => event.key === "Enter" && !event.shiftKey && ask()}
         placeholder="Ask about a service, server, agent, alert, metric, log, or runbook…"
         style={{ ...inputStyle, flex: 1, minWidth: 220, padding: "8px 11px" }} />
-      <Btn kind="primary" disabled={!can("Editor") || run.status === "running"} onClick={ask}
-        title={can("Editor") ? "" : "Viewers cannot start investigations"}>
+      <Btn kind="primary"
+        disabled={!can("Editor") || run.status === "running" || llm.loading || !llm.configured}
+        onClick={ask}
+        title={!can("Editor") ? "Viewers cannot start investigations"
+          : !llm.configured ? "Connect an LLM provider before investigating" : ""}>
         {run.status === "running" ? "Investigating…" : "Investigate"}
       </Btn>
       {run.status === "running" && <Btn onClick={stop}>Stop</Btn>}
     </div>
+    {!llm.loading && !llm.configured && <div className="sre-llm-warning">
+      <span>{llm.reason || "Connect an LLM provider before starting an investigation."}</span>
+      {can("Admin") && <Btn onClick={onConfigure}>Open LLM settings</Btn>}
+    </div>}
+    {!llm.loading && llm.configured && <div className="sre-llm-model" style={{ fontFamily: MONO }}>
+      Using {llm.provider} · {llm.model}
+    </div>}
     {feedback && <div style={{ font: `400 9.5px/1.5 ${MONO}`, color: C.gold,
       marginTop: 6 }}>{feedback}</div>}
     {run.status !== "idle" && <div className="sre-ask-result">
@@ -1201,6 +1251,7 @@ function LLMProviderPanel() {
       setFeedback("Model provider saved. The copilot will reload it without a container restart.");
       setForm((current) => ({ ...current, api_key: "", clear_api_key: false }));
       await loadStatus();
+      window.dispatchEvent(new Event("sreagent:llm-config-changed"));
     } catch (error) {
       setFeedback(error.message);
     } finally {
@@ -2886,7 +2937,7 @@ export default function SREAgentConsole() {
           label: active.label,
           view,
           ...(view === "watch" ? { service: svc } : {}),
-        }} onClose={closeAsk} />}
+        }} onClose={closeAsk} onConfigure={() => navigate("admin")} />}
 
         <div className="sre-view-head">
           <div>

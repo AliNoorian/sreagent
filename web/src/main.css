@@ -656,6 +656,52 @@ select option {
   gap: 8px;
 }
 
+.sre-llm-state {
+  padding: 2px 7px;
+  border: 1px solid;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.sre-llm-state.is-ready {
+  color: var(--sre-mint);
+  border-color: rgba(66, 211, 164, 0.32);
+  background: rgba(66, 211, 164, 0.07);
+}
+
+.sre-llm-state.is-offline {
+  color: var(--sre-gold);
+  border-color: rgba(246, 196, 83, 0.32);
+  background: rgba(246, 196, 83, 0.07);
+}
+
+.sre-llm-warning {
+  margin-top: 9px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--sre-gold);
+  font-size: 10.5px;
+  line-height: 1.45;
+  background: rgba(246, 196, 83, 0.055);
+  border: 1px solid rgba(246, 196, 83, 0.22);
+  border-radius: 8px;
+}
+
+.sre-llm-warning > span {
+  flex: 1;
+}
+
+.sre-llm-model {
+  margin-top: 6px;
+  color: var(--sre-dim);
+  font-size: 9px;
+}
+
 .sre-ask-result {
   margin-top: 10px;
   padding: 11px 12px;
@@ -847,8 +893,13 @@ select option {
   }
 
   .sre-ask-head > span:nth-child(3),
-  .sre-ask-head > span:nth-child(4) {
+  .sre-ask-head > span:nth-child(5) {
     display: none;
+  }
+
+  .sre-llm-warning {
+    align-items: stretch;
+    flex-direction: column;
   }
 }
 

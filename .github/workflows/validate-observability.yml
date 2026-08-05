@@ -35,7 +35,7 @@ jobs:
           PYTHONPATH=services/api \
             python -m compileall -q services/api/app
           PYTHONPATH=services/api \
-            python -c 'from app.main import app; assert app.openapi()["paths"]["/v1/copilot/investigations/stream"]["post"]'
+            python -c 'from app.main import app; paths=app.openapi()["paths"]; assert paths["/v1/copilot/status"]["get"]; assert paths["/v1/copilot/investigations/stream"]["post"]'
 
       - name: Validate target fleet agent
         run: |

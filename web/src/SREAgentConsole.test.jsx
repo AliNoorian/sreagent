@@ -12,6 +12,24 @@ const jsonResponse = (body, status = 200) => Promise.resolve({
   json: () => Promise.resolve(body),
 });
 
+const sseResponse = (body) => {
+  const encoded = new TextEncoder().encode(body);
+  let delivered = false;
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    body: {
+      getReader: () => ({
+        read: async () => {
+          if (delivered) return { done: true, value: undefined };
+          delivered = true;
+          return { done: false, value: encoded };
+        },
+      }),
+    },
+  });
+};
+
 describe("SREAgent dashboard shell", () => {
   let container;
   let root;
@@ -34,6 +52,13 @@ describe("SREAgent dashboard shell", () => {
           role: "owner",
           teams: ["platform"],
           org: { slug: "main" },
+        });
+      }
+      if (String(url).endsWith("/api/v1/copilot/status")) {
+        return jsonResponse({
+          configured: true,
+          provider: "openai_compatible",
+          model: "qwen/tool-model",
         });
       }
       return jsonResponse({ detail: "Unexpected test request" }, 404);
@@ -98,5 +123,74 @@ describe("SREAgent dashboard shell", () => {
     const backdrop = container.querySelector('[aria-label="Close navigation"]');
     await act(async () => backdrop.click());
     expect(container.querySelector(".sre-sidebar")?.classList.contains("is-open")).toBe(false);
+  });
+
+  it("sends an authenticated investigation and renders the LLM answer", async () => {
+    const original = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, options = {}) => {
+      if (String(url).endsWith("/api/v1/copilot/investigations/stream")) {
+        expect(options.method).toBe("POST");
+        expect(JSON.parse(options.body)).toMatchObject({
+          question: "Why is checkout unhealthy?",
+          context: { view: "command" },
+        });
+        return sseResponse(
+          'event: accepted\ndata: {"run_id":"33333333-3333-3333-3333-333333333333"}\n\n'
+          + 'event: done\ndata: {"answer":"The LLM found a checkout latency regression.","evidence":[]}\n\n',
+        );
+      }
+      return original(url, options);
+    });
+    await renderConsole();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    expect(container.textContent).toContain("LLM CONNECTED");
+    const input = container.querySelector('.sre-ask input[placeholder^="Ask about"]');
+    await act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype, "value",
+      ).set;
+      setValue.call(input, "Why is checkout unhealthy?");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const investigate = [...container.querySelectorAll("button")]
+      .find((button) => button.textContent === "Investigate");
+    expect(investigate.disabled).toBe(false);
+    await act(async () => {
+      investigate.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      "/api/v1/copilot/investigations/stream",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(container.textContent).toContain("The LLM found a checkout latency regression.");
+    expect(container.textContent).toContain("completed");
+  });
+
+  it("blocks investigation until an LLM provider is connected", async () => {
+    const original = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, options = {}) => {
+      if (String(url).endsWith("/api/v1/copilot/status")) {
+        return jsonResponse({
+          configured: false,
+          reason: "Ask an administrator to configure and enable a model provider.",
+        });
+      }
+      return original(url, options);
+    });
+    await renderConsole();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    const investigate = [...container.querySelectorAll("button")]
+      .find((button) => button.textContent === "Investigate");
+    expect(investigate.disabled).toBe(true);
+    expect(container.textContent).toContain("LLM NOT CONNECTED");
+    expect(container.textContent).toContain("Open LLM settings");
+    expect(globalThis.fetch).not.toHaveBeenCalledWith(
+      "/api/v1/copilot/investigations/stream",
+      expect.anything(),
+    );
   });
 });

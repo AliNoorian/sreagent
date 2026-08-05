@@ -16,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from ..auth.rbac import Principal, audit, require
 from ..config import settings
 from ..investigations.models import (
+    CopilotStatus,
     InternalRunCompletion,
     InternalToolCall,
     InvestigationInput,
@@ -90,6 +91,31 @@ def _assembled_context(value: InvestigationInput) -> dict:
     if catalog := _catalog_context(value.context.service):
         context["catalog"] = catalog
     return context
+
+
+@router.get("/copilot/status", response_model=CopilotStatus)
+async def copilot_status(
+    principal: Principal = Depends(require("copilot:*", "read")),
+) -> CopilotStatus:
+    """Return tenant-scoped model readiness without exposing its URL or key."""
+    provider = await get_public_provider(principal.org_id)
+    configured = bool(
+        provider
+        and provider.enabled
+        and provider.api_key_configured
+    )
+    if not configured:
+        return CopilotStatus(
+            configured=False,
+            reason=(
+                "Ask an administrator to configure and enable a model provider."
+            ),
+        )
+    return CopilotStatus(
+        configured=True,
+        provider=provider.provider,
+        model=provider.model,
+    )
 
 
 @router.post("/copilot/investigations/stream")

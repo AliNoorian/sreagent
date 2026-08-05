@@ -45,6 +45,13 @@ class InvestigationInput(BaseModel):
         return clean
 
 
+class CopilotStatus(BaseModel):
+    configured: bool
+    provider: str | None = None
+    model: str | None = None
+    reason: str | None = None
+
+
 class InternalToolCall(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
